@@ -1,0 +1,157 @@
+{
+  "additionalProperties": false,
+  "description": "One line in runs/<run_id>/usage.jsonl per model call (cache hits included, flagged).",
+  "properties": {
+    "schema": {
+      "const": "usage/1",
+      "default": "usage/1",
+      "enum": [
+        "usage/1"
+      ],
+      "title": "Schema",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "case_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Case Id"
+    },
+    "role": {
+      "enum": [
+        "interpret",
+        "media",
+        "synthesize",
+        "repair",
+        "smoke",
+        "judge"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "call_id": {
+      "title": "Call Id",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "error",
+        "schema_error",
+        "timeout"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "cache_hit": {
+      "title": "Cache Hit",
+      "type": "boolean"
+    },
+    "input_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Input Tokens"
+    },
+    "output_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Tokens"
+    },
+    "cache_creation_input_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cache Creation Input Tokens"
+    },
+    "cache_read_input_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cache Read Input Tokens"
+    },
+    "cost_usd_reported": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Usd Reported"
+    },
+    "latency_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Latency Ms"
+    },
+    "retries": {
+      "default": 0,
+      "title": "Retries",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "run_id",
+    "case_id",
+    "role",
+    "provider",
+    "model",
+    "call_id",
+    "status",
+    "cache_hit"
+  ],
+  "title": "UsageRecord",
+  "type": "object"
+}

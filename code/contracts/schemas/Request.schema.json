@@ -1,0 +1,97 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "campaign_id": {
+      "title": "Campaign Id",
+      "type": "string"
+    },
+    "question": {
+      "title": "Question",
+      "type": "string"
+    },
+    "as_of": {
+      "title": "As Of",
+      "type": "string"
+    },
+    "decision_deadline": {
+      "title": "Decision Deadline",
+      "type": "string"
+    },
+    "budget_usd": {
+      "title": "Budget Usd",
+      "type": "string"
+    },
+    "objective": {
+      "enum": [
+        "cost_per_outcome",
+        "max_confirmed_outcomes",
+        "net_value"
+      ],
+      "title": "Objective",
+      "type": "string"
+    },
+    "success_event": {
+      "title": "Success Event",
+      "type": "string"
+    },
+    "outcome_value_usd": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Outcome Value Usd"
+    },
+    "incentive_cost_usd": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Incentive Cost Usd"
+    },
+    "secondary_metric": {
+      "title": "Secondary Metric",
+      "type": "string"
+    },
+    "secondary_operator": {
+      "enum": [
+        "<=",
+        ">="
+      ],
+      "title": "Secondary Operator",
+      "type": "string"
+    },
+    "secondary_limit_pct": {
+      "title": "Secondary Limit Pct",
+      "type": "string"
+    }
+  },
+  "required": [
+    "case_id",
+    "campaign_id",
+    "question",
+    "as_of",
+    "decision_deadline",
+    "budget_usd",
+    "objective",
+    "success_event",
+    "secondary_metric",
+    "secondary_operator",
+    "secondary_limit_pct"
+  ],
+  "title": "Request",
+  "type": "object"
+}

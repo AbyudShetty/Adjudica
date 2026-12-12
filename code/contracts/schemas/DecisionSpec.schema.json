@@ -1,0 +1,1021 @@
+{
+  "$defs": {
+    "BookingOption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "ad_id": {
+          "title": "Ad Id",
+          "type": "string"
+        },
+        "scope_id": {
+          "title": "Scope Id",
+          "type": "string"
+        },
+        "price_usd": {
+          "title": "Price Usd",
+          "type": "string"
+        },
+        "projection": {
+          "default": "floor_hist_rate",
+          "enum": [
+            "floor_hist_rate",
+            "signed_counts"
+          ],
+          "title": "Projection",
+          "type": "string"
+        },
+        "signed_outcomes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Outcomes"
+        },
+        "signed_numerator": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Numerator"
+        },
+        "signed_denominator": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Denominator"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "ad_id",
+        "scope_id",
+        "price_usd",
+        "sources"
+      ],
+      "title": "BookingOption",
+      "type": "object"
+    },
+    "CommercialTerm": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "contribution_per_outcome",
+            "incentive_per_outcome",
+            "outcome_value",
+            "test_price_per_arm",
+            "test_fee_one_time"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "ad_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ad Ids"
+        },
+        "amount_usd": {
+          "title": "Amount Usd",
+          "type": "string"
+        },
+        "published_on": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Published On"
+        },
+        "effective_on": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective On"
+        },
+        "approved_for_current": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": true,
+          "title": "Approved For Current"
+        },
+        "net_of": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Net Of",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "amount_usd",
+        "sources"
+      ],
+      "title": "CommercialTerm",
+      "type": "object"
+    },
+    "Deliverable": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "comparison_analysis",
+            "test_proposal",
+            "creative_edit",
+            "creative_brief",
+            "counterfactual",
+            "ranking",
+            "metric_explanation",
+            "peer_benchmark",
+            "other"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "description"
+      ],
+      "title": "Deliverable",
+      "type": "object"
+    },
+    "EvidenceAssessment": {
+      "additionalProperties": false,
+      "properties": {
+        "record_id": {
+          "title": "Record Id",
+          "type": "string"
+        },
+        "maturity": {
+          "anyOf": [
+            {
+              "enum": [
+                "final",
+                "partial_window",
+                "provisional",
+                "incomplete_cohort"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maturity"
+        },
+        "authority": {
+          "anyOf": [
+            {
+              "enum": [
+                "controlling",
+                "superseded",
+                "not_authoritative"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Authority"
+        },
+        "exclude_from_pooling": {
+          "default": false,
+          "title": "Exclude From Pooling",
+          "type": "boolean"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "record_id",
+        "reason",
+        "sources"
+      ],
+      "title": "EvidenceAssessment",
+      "type": "object"
+    },
+    "ExclusiveGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "option_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Option Ids",
+          "type": "array"
+        },
+        "max_select": {
+          "default": 1,
+          "title": "Max Select",
+          "type": "integer"
+        },
+        "min_select": {
+          "default": 0,
+          "title": "Min Select",
+          "type": "integer"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "option_ids",
+        "sources"
+      ],
+      "title": "ExclusiveGroup",
+      "type": "object"
+    },
+    "ExperimentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "arms": {
+          "default": 2,
+          "title": "Arms",
+          "type": "integer"
+        },
+        "per_arm_usd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Per Arm Usd"
+        },
+        "one_time_fees_usd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "One Time Fees Usd"
+        },
+        "result_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result Date"
+        },
+        "delivery_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delivery Days"
+        },
+        "reporting_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reporting Days"
+        },
+        "slot_scope_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slot Scope Id"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sources"
+      ],
+      "title": "ExperimentRequest",
+      "type": "object"
+    },
+    "MinEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "min_confirmed_outcomes": {
+          "minimum": 0,
+          "title": "Min Confirmed Outcomes",
+          "type": "integer"
+        },
+        "exempt_ad_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Exempt Ad Ids",
+          "type": "array"
+        },
+        "exemption_sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Exemption Sources",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "selector",
+        "min_confirmed_outcomes",
+        "sources"
+      ],
+      "title": "MinEvidence",
+      "type": "object"
+    },
+    "Objective": {
+      "additionalProperties": false,
+      "properties": {
+        "ordering": {
+          "default": "utilization_first",
+          "enum": [
+            "utilization_first",
+            "primary_first"
+          ],
+          "title": "Ordering",
+          "type": "string"
+        },
+        "rationale": {
+          "default": "",
+          "title": "Rationale",
+          "type": "string"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "title": "Objective",
+      "type": "object"
+    },
+    "Obligation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "hard_constraint",
+            "objective",
+            "deliverable",
+            "preference",
+            "context",
+            "not_a_constraint"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "materiality": {
+          "default": "material",
+          "enum": [
+            "material",
+            "non_material"
+          ],
+          "title": "Materiality",
+          "type": "string"
+        },
+        "resolution": {
+          "default": "applied",
+          "enum": [
+            "applied",
+            "not_applicable",
+            "superseded",
+            "conflict",
+            "unsupported",
+            "missing_evidence",
+            "unresolved"
+          ],
+          "title": "Resolution",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        },
+        "affects": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "links": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Links",
+          "type": "array"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "summary",
+        "kind"
+      ],
+      "title": "Obligation",
+      "type": "object"
+    },
+    "Prohibition": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "selector",
+        "reason",
+        "sources"
+      ],
+      "title": "Prohibition",
+      "type": "object"
+    },
+    "RateConstraint": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "aggregation": {
+          "enum": [
+            "per_placement",
+            "portfolio",
+            "per_market"
+          ],
+          "title": "Aggregation",
+          "type": "string"
+        },
+        "operator": {
+          "enum": [
+            "<=",
+            ">="
+          ],
+          "title": "Operator",
+          "type": "string"
+        },
+        "limit_pct": {
+          "title": "Limit Pct",
+          "type": "string"
+        },
+        "basis": {
+          "default": "confirmed",
+          "enum": [
+            "confirmed",
+            "projected"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "selector": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            }
+          ],
+          "default": {
+            "ad_ids": null,
+            "scope_ids": null
+          }
+        },
+        "replaces_request_default": {
+          "default": false,
+          "title": "Replaces Request Default",
+          "type": "boolean"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "aggregation",
+        "operator",
+        "limit_pct",
+        "sources"
+      ],
+      "title": "RateConstraint",
+      "type": "object"
+    },
+    "Selector": {
+      "additionalProperties": false,
+      "description": "Typed entity selector. None = any. Expanded to explicit (ad, scope) pairs by code.",
+      "properties": {
+        "ad_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ad Ids"
+        },
+        "scope_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Ids"
+        }
+      },
+      "title": "Selector",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "Points at the exact evidence behind a claim. `quote` must be a verbatim substring of `field`.",
+      "properties": {
+        "source_type": {
+          "enum": [
+            "request",
+            "brief",
+            "record",
+            "media",
+            "calc"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quote"
+        }
+      },
+      "required": [
+        "source_type",
+        "source_id"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    },
+    "SpendCap": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "group": {
+          "title": "Group",
+          "type": "string"
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "bound_usd": {
+          "title": "Bound Usd",
+          "type": "string"
+        },
+        "aggregation": {
+          "default": "sum",
+          "enum": [
+            "sum",
+            "per_pair"
+          ],
+          "title": "Aggregation",
+          "type": "string"
+        },
+        "published_on": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Published On"
+        },
+        "effective_on": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective On"
+        },
+        "approval": {
+          "default": "approved",
+          "enum": [
+            "approved",
+            "unapproved",
+            "unknown"
+          ],
+          "title": "Approval",
+          "type": "string"
+        },
+        "supersedes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Supersedes",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "group",
+        "selector",
+        "bound_usd",
+        "sources"
+      ],
+      "title": "SpendCap",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "spec_version": {
+      "const": "decision-spec/1",
+      "default": "decision-spec/1",
+      "enum": [
+        "decision-spec/1"
+      ],
+      "title": "Spec Version",
+      "type": "string"
+    },
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "mode": {
+      "default": "divisible",
+      "enum": [
+        "divisible",
+        "bookings_only",
+        "mixed"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "objective": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Objective"
+        }
+      ],
+      "default": {
+        "ordering": "utilization_first",
+        "rationale": "",
+        "sources": []
+      }
+    },
+    "obligations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Obligation"
+      },
+      "title": "Obligations",
+      "type": "array"
+    },
+    "spend_caps": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SpendCap"
+      },
+      "title": "Spend Caps",
+      "type": "array"
+    },
+    "prohibitions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Prohibition"
+      },
+      "title": "Prohibitions",
+      "type": "array"
+    },
+    "min_evidence": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/MinEvidence"
+      },
+      "title": "Min Evidence",
+      "type": "array"
+    },
+    "rate_constraints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RateConstraint"
+      },
+      "title": "Rate Constraints",
+      "type": "array"
+    },
+    "terms": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CommercialTerm"
+      },
+      "title": "Terms",
+      "type": "array"
+    },
+    "bookings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/BookingOption"
+      },
+      "title": "Bookings",
+      "type": "array"
+    },
+    "exclusive_groups": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExclusiveGroup"
+      },
+      "title": "Exclusive Groups",
+      "type": "array"
+    },
+    "assessments": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EvidenceAssessment"
+      },
+      "title": "Assessments",
+      "type": "array"
+    },
+    "experiment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExperimentRequest"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "deliverables": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Deliverable"
+      },
+      "title": "Deliverables",
+      "type": "array"
+    },
+    "assumptions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "case_id"
+  ],
+  "title": "DecisionSpec",
+  "type": "object"
+}

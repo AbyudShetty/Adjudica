@@ -1,0 +1,373 @@
+{
+  "$defs": {
+    "AllocationOut": {
+      "additionalProperties": false,
+      "properties": {
+        "ad_variant_id": {
+          "title": "Ad Variant Id",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeRef"
+        },
+        "allocation_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Allocation Usd"
+        }
+      },
+      "required": [
+        "ad_variant_id",
+        "scope",
+        "allocation_usd"
+      ],
+      "title": "AllocationOut",
+      "type": "object"
+    },
+    "ComparisonOut": {
+      "additionalProperties": true,
+      "properties": {
+        "status": {
+          "enum": [
+            "analyzed",
+            "proposed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "comparison_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Comparison Id"
+        },
+        "arms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Arms",
+          "type": "array"
+        },
+        "varied": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Varied",
+          "type": "array"
+        },
+        "held_fixed": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Held Fixed",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "comparison_id",
+        "arms",
+        "varied",
+        "held_fixed"
+      ],
+      "title": "ComparisonOut",
+      "type": "object"
+    },
+    "CreativeRecOut": {
+      "additionalProperties": true,
+      "properties": {
+        "ad_variant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ad Variant Id"
+        },
+        "element": {
+          "title": "Element",
+          "type": "string"
+        },
+        "proposed_change": {
+          "title": "Proposed Change",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ad_variant_id",
+        "element",
+        "proposed_change"
+      ],
+      "title": "CreativeRecOut",
+      "type": "object"
+    },
+    "DecisionMetricOut": {
+      "additionalProperties": true,
+      "properties": {
+        "ad_variant_id": {
+          "title": "Ad Variant Id",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeRef"
+        },
+        "primary": {
+          "$ref": "#/$defs/PrimaryOut"
+        },
+        "secondary": {
+          "$ref": "#/$defs/SecondaryOut"
+        }
+      },
+      "required": [
+        "ad_variant_id",
+        "scope",
+        "primary",
+        "secondary"
+      ],
+      "title": "DecisionMetricOut",
+      "type": "object"
+    },
+    "EvidenceRefOut": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "detail"
+      ],
+      "title": "EvidenceRefOut",
+      "type": "object"
+    },
+    "PrimaryOut": {
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "pending",
+            "unavailable",
+            "partial_window",
+            "projected"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "status"
+      ],
+      "title": "PrimaryOut",
+      "type": "object"
+    },
+    "ScopeRef": {
+      "additionalProperties": false,
+      "properties": {
+        "scope_id": {
+          "title": "Scope Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope_id"
+      ],
+      "title": "ScopeRef",
+      "type": "object"
+    },
+    "SecondaryOut": {
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "pending",
+            "unavailable",
+            "partial_window",
+            "projected"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "operator": {
+          "enum": [
+            "<=",
+            ">="
+          ],
+          "title": "Operator",
+          "type": "string"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Limit"
+        },
+        "meets_limit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Meets Limit"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "status",
+        "operator",
+        "limit",
+        "meets_limit"
+      ],
+      "title": "SecondaryOut",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Parsed form of one output.csv record.",
+  "properties": {
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "allocations": {
+      "items": {
+        "$ref": "#/$defs/AllocationOut"
+      },
+      "title": "Allocations",
+      "type": "array"
+    },
+    "unallocated_budget_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "integer"
+        }
+      ],
+      "title": "Unallocated Budget Usd"
+    },
+    "decision_metrics": {
+      "items": {
+        "$ref": "#/$defs/DecisionMetricOut"
+      },
+      "title": "Decision Metrics",
+      "type": "array"
+    },
+    "creative_recommendations": {
+      "items": {
+        "$ref": "#/$defs/CreativeRecOut"
+      },
+      "title": "Creative Recommendations",
+      "type": "array"
+    },
+    "comparisons": {
+      "items": {
+        "$ref": "#/$defs/ComparisonOut"
+      },
+      "title": "Comparisons",
+      "type": "array"
+    },
+    "evidence_refs": {
+      "items": {
+        "$ref": "#/$defs/EvidenceRefOut"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "rationale": {
+      "title": "Rationale",
+      "type": "string"
+    }
+  },
+  "required": [
+    "case_id",
+    "allocations",
+    "unallocated_budget_usd",
+    "decision_metrics",
+    "creative_recommendations",
+    "comparisons",
+    "evidence_refs",
+    "rationale"
+  ],
+  "title": "OutputRow",
+  "type": "object"
+}

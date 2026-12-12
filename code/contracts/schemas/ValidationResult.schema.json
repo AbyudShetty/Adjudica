@@ -1,0 +1,49 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "check_id": {
+      "title": "Check Id",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "info"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail",
+        "warn",
+        "not_assessed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+    },
+    "refs": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Refs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "check_id",
+    "severity",
+    "status"
+  ],
+  "title": "ValidationResult",
+  "type": "object"
+}

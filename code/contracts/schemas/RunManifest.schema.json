@@ -1,0 +1,76 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "run-manifest/1",
+      "default": "run-manifest/1",
+      "enum": [
+        "run-manifest/1"
+      ],
+      "title": "Schema",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "contract_version": {
+      "default": "contracts/1",
+      "title": "Contract Version",
+      "type": "string"
+    },
+    "policy_version": {
+      "default": "policy-2026.12.1",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "spec_version": {
+      "default": "decision-spec/1",
+      "title": "Spec Version",
+      "type": "string"
+    },
+    "input_fingerprints": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Input Fingerprints",
+      "type": "object"
+    },
+    "prompt_fingerprints": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Prompt Fingerprints",
+      "type": "object"
+    },
+    "model_config": {
+      "title": "Model Config",
+      "type": "object"
+    },
+    "requests_file": {
+      "title": "Requests File",
+      "type": "string"
+    },
+    "case_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Case Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run_id",
+    "created_at",
+    "input_fingerprints",
+    "prompt_fingerprints",
+    "requests_file",
+    "case_ids"
+  ],
+  "title": "RunManifest",
+  "type": "object"
+}

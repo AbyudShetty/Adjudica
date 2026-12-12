@@ -1,0 +1,81 @@
+{
+  "additionalProperties": false,
+  "description": "One JSONL line in traces/<run_id>/<case_id>.jsonl.",
+  "properties": {
+    "schema": {
+      "const": "trace-event/1",
+      "default": "trace-event/1",
+      "enum": [
+        "trace-event/1"
+      ],
+      "title": "Schema",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "case_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Case Id"
+    },
+    "seq": {
+      "title": "Seq",
+      "type": "integer"
+    },
+    "ts": {
+      "title": "Ts",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "run_start",
+        "case_start",
+        "evidence_compiled",
+        "evidence_excluded",
+        "tool_request",
+        "tool_result",
+        "llm_call",
+        "spec_proposed",
+        "spec_validated",
+        "metrics_computed",
+        "optimization",
+        "plan_verified",
+        "synthesis",
+        "repair",
+        "validation",
+        "case_end",
+        "error",
+        "run_end"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "policy_version": {
+      "default": "policy-2026.12.1",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "payload": {
+      "default": {},
+      "title": "Payload",
+      "type": "object"
+    }
+  },
+  "required": [
+    "run_id",
+    "case_id",
+    "seq",
+    "ts",
+    "type"
+  ],
+  "title": "TraceEvent",
+  "type": "object"
+}

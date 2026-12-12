@@ -1,0 +1,51 @@
+{
+  "additionalProperties": false,
+  "description": "Points at the exact evidence behind a claim. `quote` must be a verbatim substring of `field`.",
+  "properties": {
+    "source_type": {
+      "enum": [
+        "request",
+        "brief",
+        "record",
+        "media",
+        "calc"
+      ],
+      "title": "Source Type",
+      "type": "string"
+    },
+    "source_id": {
+      "title": "Source Id",
+      "type": "string"
+    },
+    "field": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Field"
+    },
+    "quote": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Quote"
+    }
+  },
+  "required": [
+    "source_type",
+    "source_id"
+  ],
+  "title": "SourceRef",
+  "type": "object"
+}
