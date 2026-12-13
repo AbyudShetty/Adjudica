@@ -1,0 +1,51 @@
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.benchmarks/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Local Python / Conda environments
+.venv/
+venv/
+.conda/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/.claude/settings.local.json
+
+# Local inference caches and generated runs
+.cache/
+/code/runs/
+/code/traces/
+
+# Development transcript and exported coding traces
+/log.txt
+/agent_traces/
+/chat_transcript/
+
+# Generated submission artifacts
+/output.csv
+/code.zip
+/chat_transcript.zip
+/code/evaluation/evaluation.md
+/code/evaluation/usage_report.md
+
+# Editor and OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
