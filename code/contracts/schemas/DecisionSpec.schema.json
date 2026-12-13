@@ -1,12 +1,9 @@
 {
   "$defs": {
-    "BookingOption": {
+    "BookingComponent": {
       "additionalProperties": false,
+      "description": "One placement inside an indivisible option (decision-spec/1.1).",
       "properties": {
-        "id": {
-          "title": "Id",
-          "type": "string"
-        },
         "ad_id": {
           "title": "Ad Id",
           "type": "string"
@@ -14,6 +11,87 @@
         "scope_id": {
           "title": "Scope Id",
           "type": "string"
+        },
+        "spend_usd": {
+          "title": "Spend Usd",
+          "type": "string"
+        },
+        "signed_outcomes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Outcomes"
+        },
+        "signed_numerator": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Numerator"
+        },
+        "signed_denominator": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed Denominator"
+        }
+      },
+      "required": [
+        "ad_id",
+        "scope_id",
+        "spend_usd"
+      ],
+      "title": "BookingComponent",
+      "type": "object"
+    },
+    "BookingOption": {
+      "additionalProperties": false,
+      "description": "Indivisible option. Single-placement form (ad_id/scope_id/price_usd) or a component vector\n(`components`, decision-spec/1.1). `overlaps_with` lists options that cannot be bought together with it.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "ad_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ad Id"
+        },
+        "scope_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Id"
         },
         "price_usd": {
           "title": "Price Usd",
@@ -64,6 +142,22 @@
           "default": null,
           "title": "Signed Denominator"
         },
+        "components": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BookingComponent"
+          },
+          "title": "Components",
+          "type": "array"
+        },
+        "overlaps_with": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Overlaps With",
+          "type": "array"
+        },
         "sources": {
           "items": {
             "$ref": "#/$defs/SourceRef"
@@ -75,12 +169,55 @@
       },
       "required": [
         "id",
-        "ad_id",
-        "scope_id",
         "price_usd",
         "sources"
       ],
       "title": "BookingOption",
+      "type": "object"
+    },
+    "CapacityLimit": {
+      "additionalProperties": false,
+      "description": "Explicit unit capacity with an evidence-established conversion (decision-spec/1.1). Only\n`qualifying_outcomes` units are lowered (via the pair's historical outcomes per USD); other units are\nrecorded and block nothing unless an obligation says so.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "units": {
+          "enum": [
+            "qualifying_outcomes",
+            "funnel_events",
+            "reviewed_units",
+            "other"
+          ],
+          "title": "Units",
+          "type": "string"
+        },
+        "capacity": {
+          "minimum": 0,
+          "title": "Capacity",
+          "type": "integer"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "selector",
+        "units",
+        "capacity",
+        "sources"
+      ],
+      "title": "CapacityLimit",
       "type": "object"
     },
     "CommercialTerm": {
@@ -413,6 +550,54 @@
           ],
           "default": null,
           "title": "Slot Scope Id"
+        },
+        "earliest_start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Earliest Start Date"
+        },
+        "min_units_per_arm": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Units Per Arm"
+        },
+        "available_units_per_arm": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Available Units Per Arm"
+        },
+        "assignments_per_arm_per_day": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assignments Per Arm Per Day"
         },
         "sources": {
           "items": {
@@ -975,6 +1160,14 @@
         "$ref": "#/$defs/ExclusiveGroup"
       },
       "title": "Exclusive Groups",
+      "type": "array"
+    },
+    "capacity_limits": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CapacityLimit"
+      },
+      "title": "Capacity Limits",
       "type": "array"
     },
     "assessments": {

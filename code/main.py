@@ -17,10 +17,10 @@ from pathlib import Path
 CODE = Path(__file__).resolve().parent
 sys.path.insert(0, str(CODE))
 
-from agent.agent import run_case, save_case  # noqa: E402
+from agent.agent import load_checkpoint, run_case, save_case  # noqa: E402
 from agent.contracts import RunManifest, new_run_id, sha256_file, utc_now  # noqa: E402
 from agent.evidence import DATASET_DIR, Dataset  # noqa: E402
-from agent.llm import ClaudeCLIProvider, Message, ProviderUnavailable, ResponseCache, UsageSink  # noqa: E402
+from agent.llm import ClaudeCLIProvider, Message, ProviderUnavailable, RateGate, ResponseCache, UsageSink  # noqa: E402
 from agent.output import write_csv  # noqa: E402
 
 REPO = CODE.parent
@@ -31,7 +31,9 @@ def make_provider(args, run_dir: Path, run_id: str):
     if args.provider == "none":
         return None
     cache = ResponseCache(REPO / ".cache" / "llm") if args.dev_cache else None   # dev-only, never packaged
-    return ClaudeCLIProvider(args.model, cache=cache, sink=UsageSink(run_dir / "usage.jsonl", run_id), timeout_s=args.timeout)
+    return ClaudeCLIProvider(args.model, cache=cache, sink=UsageSink(run_dir / "usage.jsonl", run_id), timeout_s=args.timeout,
+                             gate=RateGate(args.min_interval), rate_limit_backoff_s=args.rate_limit_backoff,
+                             max_rate_limit_wait_s=args.max_rate_limit_wait)
 
 
 def cmd_run(args) -> int:
@@ -49,14 +51,21 @@ def cmd_run(args) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     if not (run_dir / "manifest.json").exists():
         inputs = {str(p.relative_to(DATASET_DIR.parent)).replace("\\", "/"): sha256_file(p)
-                  for p in sorted(DATASET_DIR.rglob("*")) if p.is_file() and "media" not in p.parts}
+                  for p in sorted(DATASET_DIR.rglob("*")) if p.is_file()}   # includes media assets (contracts/1.1)
         prompts = {p.name: sha256_file(p) for p in sorted((CODE / "prompts").glob("*.md"))}
         man = RunManifest(run_id=run_id, created_at=utc_now(), input_fingerprints=inputs, prompt_fingerprints=prompts,
                           model_config={"provider": args.provider, "model": args.model, "concurrency": args.concurrency},
                           requests_file=FILES[args.requests], case_ids=[r.case_id for r in reqs])
         (run_dir / "manifest.json").write_text(man.model_dump_json(by_alias=True, indent=2), encoding="utf-8")
     provider = make_provider(args, run_dir, run_id)
-    todo = [r for r in reqs if not (cases_dir / f"{r.case_id}.json").exists()]
+    todo = []
+    for r in reqs:
+        p = cases_dir / f"{r.case_id}.json"
+        if p.exists() and load_checkpoint(p) is None:
+            print(f"  {r.case_id}: corrupt checkpoint, re-running", flush=True)
+            p.replace(p.with_suffix(".corrupt"))
+        if not p.exists():
+            todo.append(r)
     print(f"{run_id}: {len(reqs)} cases, {len(todo)} to run", flush=True)
 
     stop = threading.Event()   # circuit breaker: provider unavailable -> stop starting new cases
@@ -83,8 +92,9 @@ def cmd_run(args) -> int:
     rows, missing = [], []
     for r in reqs:
         p = cases_dir / f"{r.case_id}.json"
-        if p.exists():
-            rows.append(json.loads(p.read_text(encoding="utf-8"))["output_row"])
+        body = load_checkpoint(p) if p.exists() else None
+        if body is not None:
+            rows.append(body["output_row"])
         else:
             missing.append(r.case_id)
     if missing:
@@ -100,7 +110,7 @@ def cmd_run(args) -> int:
 def cmd_smoke(args) -> int:
     run_dir = CODE / "runs" / "smoke"
     run_dir.mkdir(parents=True, exist_ok=True)
-    p = ClaudeCLIProvider(args.model, sink=UsageSink(run_dir / "usage.jsonl", "smoke"), timeout_s=args.timeout)
+    p = ClaudeCLIProvider(args.model, sink=UsageSink(run_dir / "usage.jsonl", "smoke"), timeout_s=args.timeout, gate=RateGate(0))
     caps = p.capabilities()
     schema = {"type": "object", "properties": {"sum": {"type": "integer"}, "items": {"type": "array", "items": {"type": "string"}}},
               "required": ["sum", "items"]}
@@ -121,6 +131,9 @@ def main() -> int:
     r.add_argument("--model", default="claude-sonnet-5-5")
     r.add_argument("--concurrency", type=int, default=3)
     r.add_argument("--timeout", type=int, default=300)
+    r.add_argument("--min-interval", type=float, default=2.0, help="seconds between model call starts (shared across workers)")
+    r.add_argument("--rate-limit-backoff", type=float, default=60.0, help="initial global cooldown after a 429 (doubles per retry)")
+    r.add_argument("--max-rate-limit-wait", type=float, default=3600.0, help="total seconds a call may wait out rate limits before the run stops")
     r.add_argument("--resume")
     r.add_argument("--allow-scored", action="store_true")
     r.add_argument("--dev-cache", action="store_true", help="development response cache under .cache/ (never packaged)")

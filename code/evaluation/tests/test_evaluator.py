@@ -1,5 +1,4 @@
 from collections import defaultdict
-from contextlib import closing
 from copy import deepcopy
 from fractions import Fraction as F
 import csv
@@ -9,13 +8,13 @@ import sys
 
 import pytest
 
-from evaluation.artifacts import case_artifacts, load_output, load_requests
-from evaluation.common import HEAD, Check, Schemas, digest, verdict
+from evaluation.artifacts import case_artifacts, load_output
+from evaluation.common import HEAD, Check, digest, verdict
 from evaluation.decisions import (
-    Bound, Choice, Problem, applicable_limits, audit_metrics, audit_plan, build_problem, latest_metric,
+    Bound, Choice, Problem, applicable_limits, audit_capacity, audit_metrics, audit_plan, build_problem, latest_metric,
     measurements, verify_optimality,
 )
-from evaluation.evidence import Dataset, TABLES, verify_retrieval, verify_sources
+from evaluation.evidence import TABLES, verify_retrieval, verify_sources
 from evaluation.judge import DOMAINS, Judge, media_attachments
 from evaluation.reports import usage_table
 from evaluation.semantics import (
@@ -25,19 +24,6 @@ from evaluation.semantics import (
 DATA = Path(__file__).resolve().parents[3] / "dataset"
 RUN = "run-20261212T000000Z-01234567"
 POLICY = "policy-2026.12.1"
-
-
-@pytest.fixture(scope="module")
-def schemas():
-    return Schemas()
-
-
-@pytest.fixture
-def example(schemas):
-    req = load_requests(DATA, "sample_marketing_requests.csv", schemas)["case_01"]
-    with closing(Dataset(DATA)) as dataset:
-        evidence = dataset.case(req)
-    return evidence
 
 
 def sample_row():
@@ -157,6 +143,19 @@ def test_applicable_limit_ignores_announced_future_release(example):
     example.tables["ad_limits"].append(dict(current, limit_id="ad-limit_9999", max_spend_usd=800,
                                            effective_on="2026-06-06", reason="Next-cycle revision."))
     assert applicable_limits(example)[current["ad_id"], current["scope_id"]]["max_spend_usd"] == 55
+
+
+def test_capacity_clearance_can_certify_dollars_without_converting_units(example):
+    req = discover(example)
+    values = measurements(example, example.placements)
+    model = build_problem(example, values, {}, req)
+    assert audit_plan(example, sample_row(), model, {})[1].status == "pass"
+    conversion, = audit_capacity(model)
+    assert conversion.status == "not_assessed" and not conversion.mandatory
+    assert conversion.refs == ("ad-limit_01",)
+    example.tables["ad_limits"][0]["reason"] = "Clearance depends on verified fulfillment inventory."
+    unverified = build_problem(example, values, {}, req)
+    assert audit_plan(example, sample_row(), unverified, {})[1].status == "not_assessed"
 
 
 def test_missing_spec_cannot_hide_dated_shared_cap(example):

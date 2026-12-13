@@ -96,6 +96,7 @@ class PairMetric:
     secondary_report_ids: list[str] = field(default_factory=list)
     pending_settles_on: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    selection: list[dict] = field(default_factory=list)   # report-series receipts: selected / rejected + reason
 
     @property
     def key(self) -> tuple[str, str]:
@@ -115,12 +116,29 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
         notes.append("excluded_from_pooling:" + ",".join(d["delivery_id"] for d in dels if d not in used))
     spend, n, num, den = Fraction(0), 0, 0, 0
     p_status, s_status, out_ids, sec_ids, settles, windows = [], [], [], [], [], set()
+    selection: list[dict] = []
+    for d in dels:
+        if d not in used:
+            selection.append({"delivery_id": d["delivery_id"], "series": None, "selected": None, "rejected": [],
+                              "reason": "delivery excluded from pooling by assessment"})
     for d in used:
         spend += F(d["spend_usd"])
-        o = select_report([r for r in ev.outcome_reports if r["delivery_id"] == d["delivery_id"]
-                           and r["event"] == req.success_event and r["stage"] == "outcome"], assessments)
-        s = select_report([r for r in ev.secondary_reports if r["delivery_id"] == d["delivery_id"]
-                           and r["metric"] == req.secondary_metric], assessments)
+        o_series = [r for r in ev.outcome_reports if r["delivery_id"] == d["delivery_id"]
+                    and r["event"] == req.success_event and r["stage"] == "outcome"]
+        s_series = [r for r in ev.secondary_reports if r["delivery_id"] == d["delivery_id"] and r["metric"] == req.secondary_metric]
+        o, s = select_report(o_series, assessments), select_report(s_series, assessments)
+        for name, series, chosen in (("outcome:" + req.success_event, o_series, o), ("secondary:" + req.secondary_metric, s_series, s)):
+            rej = []
+            for r in series:
+                if chosen is not None and r["report_id"] == chosen["report_id"]:
+                    continue
+                a = assessments.get(r["report_id"])
+                why = (f"assessment:{a.authority}" if a and a.authority in ("superseded", "not_authoritative")
+                       else "controlling_report_selected" if chosen is not None and assessments.get(chosen["report_id"])
+                       and assessments[chosen["report_id"]].authority == "controlling" else "superseded_by_later_visible_snapshot")
+                rej.append({"report_id": r["report_id"], "reported_on": r["reported_on"], "reason": why})
+            selection.append({"delivery_id": d["delivery_id"], "series": name, "selected": chosen["report_id"] if chosen else None,
+                              "rejected": rej, "reason": "latest visible report (snapshots replace, never summed)" if chosen else "no visible report"})
         ps, ss = _status_of(o, "count", assessments), _status_of(s, "numerator", assessments)
         if s is not None and s["numerator"] is not None and not s["denominator"]:
             ss = "unavailable"  # zero denominator
@@ -154,7 +172,7 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
     meets = compare(sv, req.secondary_operator, F(req.secondary_limit_pct)) if ss == "confirmed" and sv is not None else None
     return PairMetric(ad_id, scope_id, [d["delivery_id"] for d in used], spend, outcomes, ps, pv,
                       num if sv is not None else None, den if sv is not None else None, ss, sv, meets,
-                      out_ids, sec_ids, sorted(set(settles)), notes)
+                      out_ids, sec_ids, sorted(set(settles)), notes, selection)
 
 
 def delivered_pairs(ev: CaseEvidence, eligible_only: bool = True) -> list[tuple[str, str]]:

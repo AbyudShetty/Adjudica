@@ -42,3 +42,16 @@ Labels: **[PUB]** published requirement; **[INF]** inferred policy, to be disclo
 - Greedy reproduction is no longer the production path. Sample parity is now a regression test of the LP and MILP engine.
 - More states reach the output: `unresolved` obligations, and solver status values other than `optimal`. Downstream text must explain held-back spend.
 - The live provider depends on a signed-in local Claude CLI. Portability and rate limits must be measured before the full run.
+
+
+## Amendment 1 (2026-12-13): `policy-2026.12.2`, `contracts/1.1`
+
+These revisions follow the independent evaluator's findings on run `run-20261212T162827Z-f5cce327`.
+
+| ID | Change | Basis |
+|---|---|---|
+| O1' | The spec records the effective ordering. `max_confirmed_outcomes` and `net_value` are always `primary_first` (this was already the solver's behaviour; the recorded field was misleading). | [INF] policy, representation fix |
+| P-CAPACITY' | A positive `remaining_capacity` without a unit or conversion is reported as an `unconverted` receipt, and the signed dollar cap governs. Sample case_01 funds the $55 cap with capacity 12, so blocking would contradict the worked plan. No conversion is invented. Typed `capacity_limits` with `qualifying_outcomes` units are enforced. | sample + [INF] |
+| E1 | Evidence obligations: when a limit in force states a content requirement, the funding decision must be grounded on an observation of the delivered window, or the pair is held. Creative-claim and treatment obligations trigger investigation; the application inspects if the model did not. | review §6 |
+| C1 | Claims cite typed facts. Numbers in prose are rendered from facts with receipts. Evidence-ref details must be source-bound. Funnel counts cannot stand in for qualifying outcomes. | review §8, evaluator finding case_35 |
+| R1 | Provider pacing: a shared rate gate (minimum spacing plus a global cooldown on 429). Each attempt is ledgered. Transient failures are never checkpointed. Checkpoints are self-checksummed. | runtime evidence |

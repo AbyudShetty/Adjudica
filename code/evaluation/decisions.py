@@ -1,5 +1,5 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import groupby
 import re
@@ -210,6 +210,7 @@ class Problem:
     ordering: str
     projected: bool
     limitations: list
+    capacity_notes: list = field(default_factory=list)
 
     def feasible(self, values):
         return (
@@ -228,7 +229,7 @@ def build_problem(evidence, history, spec, independent, raw_shared_cap=None):
     budget = number(request["budget_usd"])
     scope_map = {s["scope_id"]: s for s in evidence.tables["scopes"]}
     limits = applicable_limits(evidence)
-    rows, choices, limitations = [], [], []
+    rows, choices, limitations, capacity_notes = [], [], [], []
     kind = request["objective"]
     ordering = "utilization_first" if kind == "cost_per_outcome" else "primary_first"
     if independent.ordering:
@@ -268,7 +269,24 @@ def build_problem(evidence, history, spec, independent, raw_shared_cap=None):
         if MEDIA_GATE.search(local.get("reason", "")):
             limitations.append(f"delivered footage governs approval for {key}")
         if local.get("remaining_capacity", 0):
-            limitations.append(f"positive capacity at {key} has no independently signed unit conversion")
+            clearance = re.search(
+                r"\b(?:cleared|approved|authorized) up to (?:USD\s*|\$)(\d+(?:\.\d+)?) of additional spend\b",
+                local["reason"], re.I,
+            )
+            explicit_dollar_clearance = (
+                clearance and local["max_spend_usd"] is not None
+                and number(clearance[1]) == number(local["max_spend_usd"])
+                and not re.search(r"\b(?:only if|subject to|provided that|unless)\b", local["reason"], re.I)
+            )
+            explanation = (
+                f"{local['limit_id']} records {local['remaining_capacity']} remaining units without a conversion to spend"
+            )
+            if explicit_dollar_clearance:
+                capacity_notes.append((local["limit_id"], explanation + (
+                    f". The independently signed {clearance[1]} USD spend clearance governs monetary feasibility."
+                )))
+            else:
+                limitations.append(explanation)
         if any(select(rule["selector"], key) for rule in spec.get("prohibitions", [])):
             continue
         if any(
@@ -400,7 +418,15 @@ def build_problem(evidence, history, spec, independent, raw_shared_cap=None):
             rows.append(Bound(f"rate {rate['id']}", tuple(
                 sign * (c.numerator - limit * c.denominator) if c in group else 0 for c in choices
             ), Fraction()))
-    return Problem(choices, rows, kind, ordering, booking_mode, sorted(set(limitations)))
+    return Problem(choices, rows, kind, ordering, booking_mode, sorted(set(limitations)), capacity_notes)
+
+
+def audit_capacity(problem):
+    return [
+        Check("decision.capacity_conversion", "not_assessed", explanation + " No unit projection is certified.",
+              (source,), severity="medium", mandatory=False)
+        for source, explanation in problem.capacity_notes
+    ]
 
 
 def submitted_vector(row, problem, plan):

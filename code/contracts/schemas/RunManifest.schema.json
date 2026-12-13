@@ -19,12 +19,12 @@
       "type": "string"
     },
     "contract_version": {
-      "default": "contracts/1",
+      "default": "contracts/1.1",
       "title": "Contract Version",
       "type": "string"
     },
     "policy_version": {
-      "default": "policy-2026.12.1",
+      "default": "policy-2026.12.2",
       "title": "Policy Version",
       "type": "string"
     },

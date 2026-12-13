@@ -15,12 +15,13 @@ from pydantic import ValidationError
 from agent.contracts import SourceRef, ValidationResult
 from agent.evidence import CaseEvidence
 from agent.llm import Message, Provider
+from agent import obligations as evob
 from agent.media import inspect_media
 from agent.metrics import round2, run_calculator
 from agent.optimize import solve
 from agent.output import metric_row
 from agent.spec import DecisionSpec, Obligation, Selector, compile_spec, coverage_gaps, validate_spec
-from agent.trace import Tracer
+from agent.trace import Tracer, llm_event
 
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 ENVELOPE = {
@@ -92,7 +93,8 @@ def _summarize_plan(spec: DecisionSpec, ev: CaseEvidence) -> dict:
             "unallocated": str(plan.unallocated), "gate_log": model.gate_log, "blocked": model.blocked, "binding": plan.binding}
 
 
-def dispatch(tool: str, args: dict, ev: CaseEvidence, provider: Provider, media_dir: Path, media_obs: dict) -> dict:
+def dispatch(tool: str, args: dict, ev: CaseEvidence, provider: Provider, media_dir: Path, media_obs: dict,
+             tracer: Optional[Tracer] = None) -> dict:
     try:
         if tool == "get_record":
             rec = ev.get_record(str(args.get("record_id")))
@@ -101,9 +103,13 @@ def dispatch(tool: str, args: dict, ev: CaseEvidence, provider: Provider, media_
             return run_calculator(str(args.get("name")), dict(args.get("args") or {}))
         if tool == "inspect_media":
             obs = inspect_media(ev, provider, media_dir, ad_id=str(args.get("ad_id")), question=str(args.get("question", "")),
-                                delivery_id=args.get("delivery_id"), start_ms=args.get("start_ms"), end_ms=args.get("end_ms"))
+                                delivery_id=args.get("delivery_id"), start_ms=args.get("start_ms"), end_ms=args.get("end_ms"),
+                                frames=int(args.get("frames") or 8), purpose=str(args.get("purpose") or "creative_claim"),
+                                origin=str(args.get("_origin") or "model"))
             if obs.get("observation_id"):
                 media_obs[obs["observation_id"]] = obs
+            if tracer is not None:
+                tracer.emit("media_observation", {"observation": obs})
             return obs
         if tool == "what_if":
             spec = DecisionSpec.model_validate(args.get("spec") or {})
@@ -111,6 +117,15 @@ def dispatch(tool: str, args: dict, ev: CaseEvidence, provider: Provider, media_
         return {"error": f"unknown tool {tool}"}
     except (ValueError, ValidationError, KeyError, TypeError) as e:
         return {"error": str(e)[:800]}
+
+
+def result_summary(tool: str, r: dict) -> str:
+    """tool_result summary: media observations lead with id/text/features so quotes stay verifiable after truncation."""
+    if tool == "inspect_media" and "observation_id" in r:
+        head = {k: r.get(k) for k in ("observation_id", "ad_id", "delivery_id", "window_label", "basis", "extraction_status",
+                                      "observation_status", "observation_text", "features", "visible_text", "uncertainty", "error")}
+        return json.dumps(head, ensure_ascii=False, default=str)
+    return json.dumps(r, default=str)[:1500]
 
 
 def ordering_probe(spec: DecisionSpec, ev: CaseEvidence) -> list[ValidationResult]:
@@ -172,14 +187,25 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
     """Returns (validated/hardened spec, media observations, validation results)."""
     case_id = ev.request.case_id
     system = system_prompt()
-    convo = [Message(render_case(ev) + "\n\nProduce the DecisionSpec (request tools first only if they can change it).")]
+    obligations = evob.detect(ev)
+    tracer.emit("evidence_obligations", {"phase": "detected", "obligations": [o.as_dict() for o in obligations]})
+    packet = render_case(ev)
+    if obligations:
+        packet += ("\n\n# EVIDENCE OBLIGATIONS (decisions/claims that depend on observable media; inspect before finalizing)\n"
+                   + "\n".join(f"- {o.id} [{o.purpose}] ad={o.ad_id} delivery={o.delivery_id} window_ms={o.window_ms}: "
+                                f"trigger {o.trigger['source_id']}.{o.trigger['field']}: \"{o.trigger['quote']}\"" for o in obligations)
+                   + "\nRequest inspect_media for each with a sharp, feature-level question (pass delivery_id so the delivered "
+                     "window is used). Eligibility decisions must cite the observation (source_type media) in a prohibition or an "
+                     "obligation; unmet obligations are inspected by the application before your spec is accepted.")
+    convo = [Message(packet + "\n\nProduce the DecisionSpec (request tools first only if they can change it).")]
     media_obs: dict = {}
+    app_inspected = False
     spec: Optional[DecisionSpec] = None
     results: list = []
     repairs = 0
     for turn in range(1, MAX_TURNS + 1 + MAX_REPAIRS):
         res = provider.complete(system, convo, ENVELOPE, role="interpret" if repairs == 0 else "repair", case_id=case_id)
-        tracer.emit("llm_call", {"role": "interpret", "turn": turn, "status": res.status, "cache_hit": res.cache_hit, "usage": res.usage})
+        tracer.emit("llm_call", llm_event(provider, res, role="interpret" if repairs == 0 else "repair", turn=turn))
         if res.status != "ok":
             tracer.emit("error", {"where": "interpret", "message": res.error or res.status})
             break
@@ -190,10 +216,10 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
         if out.get("action") == "tool_requests":
             replies = []
             for tr in (out.get("tool_requests") or [])[:6]:
-                tracer.emit("tool_request", {"turn": turn, "tool": tr.get("tool"), "args": tr.get("args")})
-                r = dispatch(tr.get("tool"), tr.get("args") or {}, ev, provider, media_dir, media_obs)
+                tracer.emit("tool_request", {"turn": turn, "tool": tr.get("tool"), "args": tr.get("args"), "origin": "model"})
+                r = dispatch(tr.get("tool"), tr.get("args") or {}, ev, provider, media_dir, media_obs, tracer)
                 tracer.emit("tool_result", {"turn": turn, "tool": tr.get("tool"), "ok": "error" not in r,
-                                            "observation_id": r.get("observation_id"), "summary": json.dumps(r, default=str)[:1500]})
+                                            "observation_id": r.get("observation_id"), "summary": result_summary(tr.get("tool"), r)})
                 replies.append({"tool": tr.get("tool"), "args": tr.get("args"), "result": r})
             convo.append(Message("Your previous reply: " + json.dumps(out, ensure_ascii=False)[:6000]))
             convo.append(Message("TOOL RESULTS:\n" + json.dumps(replies, ensure_ascii=False, default=str)[:30000]
@@ -212,6 +238,29 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
                       Message("The spec failed schema validation:\n" + str(e)[:4000] + "\nReturn action final with a corrected spec.")]
             continue
         tracer.emit("spec_proposed", {"turn": turn, "spec": spec})
+        evob.update(obligations, media_obs)
+        open_obs = [o for o in obligations if o.status == "open"]
+        if open_obs and not app_inspected:
+            app_inspected = True
+            replies = []
+            for o in open_obs:
+                args = {"ad_id": o.ad_id, "delivery_id": o.delivery_id, "question": o.question, "purpose": o.purpose,
+                        "frames": 12 if o.purpose == "eligibility" else 8, "_origin": f"application:{o.id}"}
+                if o.window_ms:
+                    args |= {"start_ms": o.window_ms[0], "end_ms": o.window_ms[1]}
+                tracer.emit("tool_request", {"turn": turn, "tool": "inspect_media", "args": args, "origin": "application_obligation",
+                                             "obligation_id": o.id})
+                r = dispatch("inspect_media", args, ev, provider, media_dir, media_obs, tracer)
+                tracer.emit("tool_result", {"turn": turn, "tool": "inspect_media", "ok": "error" not in r,
+                                            "observation_id": r.get("observation_id"), "summary": result_summary("inspect_media", r)})
+                replies.append({"obligation": o.id, "result": r})
+            evob.update(obligations, media_obs)
+            convo += [Message("Your previous reply: " + json.dumps(out, ensure_ascii=False)[:12000]),
+                      Message("EVIDENCE OBLIGATIONS were fulfilled by the application:\n" + json.dumps(replies, ensure_ascii=False, default=str)[:30000]
+                              + "\nRevise the spec in light of these observations. Ground any eligibility decision on the observation "
+                                "(sources: {source_type: media, source_id: <observation_id>, quote: <verbatim from observation_text>}). "
+                                "Return action final with the full spec.")]
+            continue
         results = validate_spec(spec, ev, media_obs)
         gaps = coverage_gaps(spec, ev)
         failures = [r for r in results if r.status == "fail" and r.severity in ("critical", "high")]
@@ -244,4 +293,31 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
         for g in coverage_gaps(spec, ev):   # recall aid only: surfaced, not silently dropped
             results.append(ValidationResult(check_id=f"coverage.{g['kind']}.{g['start']}", severity="medium", status="warn",
                                             message=f"request phrase not cited: {g['text']!r}"))
+    spec, ob_results = enforce_obligations(spec, ev, obligations, media_obs)
+    results += ob_results
+    tracer.emit("evidence_obligations", {"phase": "final", "obligations": [o.as_dict() for o in obligations]})
     return spec, media_obs, results
+
+
+def enforce_obligations(spec: DecisionSpec, ev: CaseEvidence, obligations: list, media_obs: dict) -> tuple[DecisionSpec, list]:
+    """Eligibility obligations must be satisfied by an observation AND the spec must ground the pair's decision on it;
+    otherwise the pair is held by an unresolved obligation (fail-closed). Other purposes are reported, not blocking."""
+    evob.update(obligations, media_obs)
+    results, extra = [], []
+    for o in obligations:
+        ok = o.status == "satisfied" and (o.purpose != "eligibility" or evob.grounded(spec, o))
+        results.append(ValidationResult(check_id=f"evidence.obligation.{o.id}", severity="high" if o.purpose == "eligibility" else "medium",
+                                        status="pass" if ok else ("fail" if o.purpose == "eligibility" else "warn"),
+                                        message="" if ok else f"{o.purpose} obligation for {o.ad_id}/{o.delivery_id} is {o.status}"
+                                        + ("" if o.status != "satisfied" else " but no spec item cites the observation"),
+                                        refs=o.satisfied_by + [o.trigger["source_id"]]))
+        if o.purpose == "eligibility" and not ok and o.scope_id:
+            extra.append(Obligation(id=f"unresolved:{o.id}", summary=f"eligibility of {o.ad_id} in {o.scope_id} depends on observable content",
+                                    kind="hard_constraint", resolution="missing_evidence",
+                                    reason=f"obligation {o.status}; decision not grounded on a media observation",
+                                    affects=Selector(ad_ids=[o.ad_id], scope_ids=[o.scope_id]),
+                                    sources=[SourceRef(source_type="record", source_id=o.trigger["source_id"], field=o.trigger["field"],
+                                                       quote=o.trigger["quote"])]))
+    if extra:
+        spec = spec.model_copy(update={"obligations": list(spec.obligations) + extra})
+    return spec, results

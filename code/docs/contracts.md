@@ -134,3 +134,83 @@ Full schema: `DecisionSpec.schema.json`. Top-level fields:
 - `assumptions[]`
 
 Selectors are `{ad_ids?, scope_ids?}`, expanded by code to explicit delivered (ad, scope) pairs.
+
+---
+
+# Revision `contracts/1.1` (additive), policy `policy-2026.12.2`, IR `decision-spec/1` with 1.1 fields
+
+All 1.0 fields are unchanged. Readers that ignore unknown fields keep working. The schemas in `contracts/schemas/` are regenerated.
+
+## A. Inference attempts (closes the evaluator's "immutable attempt ID" gap)
+- `usage.jsonl` holds **one record per attempt**, including rate-limited and failed retries and dev-cache hits. New optional `UsageRecord` fields:
+  - `attempt_id` (`att-<16 hex>`, unique and immutable). `call_id` now equals `attempt_id`, so it is never reused across retries or resumes.
+  - `retries` is the zero-based retry index of that attempt.
+  - `prompt_sha256` = sha256 of canonical JSON `{"system": <system prompt>, "messages": [{"text": <text>, "images": [<sha256 of each image file>]}]}` (keys sorted, compact separators).
+  - `schema_sha256` = sha256 of the canonical JSON schema.
+  - `resolved_model` is the provider-reported model(s). `cache_origin` is `"dev_cache"` or null.
+- The `llm_call` trace payload carries `role, provider, model, resolved_model, status, cache_hit, attempt_ids[], attempts[{attempt_id, status, error, latency_ms, gate_wait_s}], prompt_sha256, schema_sha256, usage`. Every `attempt_id` there also appears in `usage.jsonl`.
+- The `media` role (vision calls) is linked through `media_observation.model_attempt_ids`.
+
+## B. Media observation receipts (closes the "structured observation receipts" gap)
+Trace event `media_observation`, payload `{observation: <receipt>}`. The case result also carries `media_observations[]`. Receipt (`schema: "media-observation/1"`):
+- `observation_id` (`media-obs:<12 hex>`), `ad_id`, `delivery_id`
+- `segment_ids[]`: the segments overlapping the window
+- `purpose`: `eligibility | treatment | creative_claim`
+- `origin`: `model` or `application:<obligation id>`
+- `basis`: `delivered_window_from_segments | requested_window | master_unknown_window | image`
+- `assets[{path, sha256}]`: carousel order is kept
+- `requested_window_ms [start, end]`: clamped to the asset duration, with `video_duration_ms` and `window_label`
+- `frames[{frame_id: "<observation_id>#f<i>", index, requested_ms, decoded_ms}]`: for images, `#img<i>` plus `asset`
+- `contact_sheet_sha256`
+- `extraction_status`: `ok | failed | no_media`
+- `observation_status`: `ok | failed`
+- `question`, `observation_text`, `features[{feature, present: yes|no|unclear, frames[]}]`, `visible_text[]`, `uncertainty`
+- `model_attempt_ids[]`, `provider`, `model`
+
+Frames always include the window bounds (inset 80 ms) and the edges of overlapping segments. Sparse frames are observations; they do not prove absence.
+
+## C. Evidence obligations
+Trace event `evidence_obligations`, payload `{phase: detected | final, obligations[{id, purpose, ad_id, scope_id, delivery_id, window_ms, question, trigger{source_type, source_id, field, quote}, satisfied_by[], status: open | satisfied | failed}]}`.
+- **Eligibility obligations** come from a limit in force at the cutoff whose reason states a content requirement. They must be satisfied by an observation covering the delivered window, AND some spec item must cite that observation (`source_type: "media"`). Otherwise the pair is held by an `unresolved:<obligation id>` obligation (`missing_evidence`), and validation reports `evidence.obligation.<id>` as fail.
+- **Treatment and creative_claim obligations** report pass or warn and are not blocking. Synthesis requires a media observation for visual creative claims.
+
+## D. Claim receipts (closes the "typed claim receipts" gap)
+Synthesis prose cites typed facts with placeholders, and code renders the values. Trace event `claims`, payload `{receipts[], fact_count}`. The case result also carries `claims[]`. Receipt:
+- `field`: `rationale | creative[i].proposed_change | creative[i].reason | creative[i].reference | comparison[i].finding | comparison[i].decision_rule | evidence[i].detail | evidence.core`
+- `fact_id`
+- `entity`: any of `ad_id, scope_id, region, delivery_id, comparison_id, arm_id, segment_id, option_id, case, metric, event, stage`
+- `statistic`, `value`, `unit`
+- `basis`: `observed | derived | projected | plan | request | schedule`
+- `sources[]`
+
+Production enforcement:
+- No literal digits in prose, except record ids, unit phrases ("per 100"), and verbatim quotes of visible text.
+- An evidence-ref detail may cite only facts whose `sources` (or entity ids) include that ref's `source_id`.
+- Entity binding is checked per sentence and reported as a warning.
+- Creative recommendations on media ads carry `media_observation_ids[]`. Their timestamps must fall inside recorded segment or observed windows. Each rendered rationale has its whitespace flattened exactly as it is written to the CSV, so `output_row_sha256` hashes the serialized content.
+
+## E. Bookings as placement vectors (closes the "multi-placement booking vector" gap)
+- `BookingOption` gains `components[{ad_id, scope_id, spend_usd, signed_outcomes?, signed_numerator?, signed_denominator?}]` and `overlaps_with[]` (symmetric pairwise exclusion). The single-pair form is still accepted.
+- The `optimization` trace payload adds `booking_options[{var_id, option_id, price, components[]}]` and `capacity_receipts[]`.
+- `plan_verified` and the case-result `plan` add `selected_options[{option_id, var_id, price, projected_outcomes, projected_net, components[]}]`.
+- Output allocation rows are component spends merged by (ad, scope).
+- Components contribute their spend to the budget, scope caps, ad limits and typed caps. Their reviewed-cohort counts contribute to portfolio rows (`Σ(num − L·den)`) and to per-market rows (grouped by component scope).
+
+## F. Capacity
+- A DB `remaining_capacity > 0` with no unit conversion produces a receipt `{limit_id, pair, remaining_capacity, dollar_cap_applied, status: "unconverted", why}`. The signed dollar cap governs, and no conversion is invented.
+- `remaining_capacity = 0` blocks the pair.
+- The IR adds `capacity_limits[{id, selector, units, capacity, sources}]`. Only `qualifying_outcomes` units are lowered (historical outcomes per USD for divisible spend, projected outcomes for bookings). Other units produce an `unconverted` receipt.
+
+## G. Report selection and pooling
+- `metrics_computed` adds `report_selection{"<ad>|<scope>": [{delivery_id, series, selected, rejected[{report_id, reported_on, reason}], reason}]}`, with reasons `superseded_by_later_visible_snapshot | assessment:<authority> | controlling_report_selected`. It also adds a `pooling_policy` string.
+- The evidence fingerprint is sha256 of canonical JSON of the visible view: `{scopes, deliveries, outcome_reports, secondary_reports, ad_limits, ab_tests, video_segments, ads, peer, request, brief}` (dicts keyed by primary id, lists in primary-key order, `default=str`).
+
+## H. Other
+- The `objective.ordering` recorded in the final spec is the ordering the solver used. Policy O1: `max_confirmed_outcomes` and `net_value` are always `primary_first`. Normalization is recorded in `spec.assumptions`, and `plan.ordering` is added.
+- `ExperimentRequest` adds `earliest_start_date, min_units_per_arm, available_units_per_arm, assignments_per_arm_per_day`.
+  - `delivery_days` defaults to `ceil(min_units_per_arm / assignments_per_arm_per_day)`.
+  - The start date is day zero: `earliest_result_date = max(as_of, earliest_start_date) + delivery_days + reporting_days`.
+  - `fits_deadline` = `earliest_result_date ≤ result_date` AND units are feasible. It is null when durations are not established.
+  - Proposed comparisons may also carry `start_date, delivery_days, reporting_days, earliest_result_date, units_feasible`.
+- `manifest.input_fingerprints` now includes every file under `dataset/`, including the media assets.
+- Checkpoints (`runs/<run_id>/cases/<case_id>.json`) carry `output_row_sha256` and `checkpoint_sha256`, which is sha256 of the canonical body without that key. Corrupt checkpoints are renamed `.corrupt` and re-run.

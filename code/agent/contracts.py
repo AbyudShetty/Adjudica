@@ -14,8 +14,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "contracts/1"
-POLICY_VERSION = "policy-2026.12.1"
+CONTRACT_VERSION = "contracts/1.1"
+POLICY_VERSION = "policy-2026.12.2"
 SPEC_VERSION = "decision-spec/1"
 
 OUTPUT_HEADER = [
@@ -133,6 +133,8 @@ TRACE_EVENT_TYPES = Literal[
     "run_start", "case_start", "evidence_compiled", "evidence_excluded", "tool_request", "tool_result",
     "llm_call", "spec_proposed", "spec_validated", "metrics_computed", "optimization", "plan_verified",
     "synthesis", "repair", "validation", "case_end", "error", "run_end",
+    # contracts/1.1 (additive)
+    "evidence_obligations", "media_observation", "claims",
 ]
 
 
@@ -167,7 +169,13 @@ class UsageRecord(BaseModel):
     cache_read_input_tokens: Optional[int] = None
     cost_usd_reported: Optional[float] = None   # provider-reported, may be list-price estimate
     latency_ms: Optional[int] = None
-    retries: int = 0
+    retries: int = 0                            # 1.1: zero-based retry index of THIS attempt
+    # contracts/1.1 (additive): one record per attempt; attempt_id also appears in the llm_call trace event
+    attempt_id: Optional[str] = None
+    prompt_sha256: Optional[str] = None         # sha256 of canonical {system, messages(text, image sha256)}
+    schema_sha256: Optional[str] = None
+    resolved_model: Optional[str] = None        # provider-reported model(s)
+    cache_origin: Optional[Literal["dev_cache"]] = None
 
 
 class ValidationResult(BaseModel):

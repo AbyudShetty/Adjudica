@@ -53,13 +53,16 @@
         "validation",
         "case_end",
         "error",
-        "run_end"
+        "run_end",
+        "evidence_obligations",
+        "media_observation",
+        "claims"
       ],
       "title": "Type",
       "type": "string"
     },
     "policy_version": {
-      "default": "policy-2026.12.1",
+      "default": "policy-2026.12.2",
       "title": "Policy Version",
       "type": "string"
     },

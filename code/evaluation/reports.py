@@ -2,6 +2,9 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 from decimal import Decimal
 import json
+import os
+from statistics import median
+from uuid import uuid4
 
 from .common import canonical
 
@@ -47,10 +50,10 @@ def usage_table(lines, records, cases, *, absent=False):
     live = [r for r in records if not r["cache_hit"]]
     totals, missing = attempt_totals(live, fields)
     lines.extend(["", "*Input is the ledger's base input field. Cache-write and cache-read columns are kept separate. "
-                  "For the Claude CLI ledger, base and cache input components are additive. The report does not assume "
-                  "how an external judge adapter accounts for overlapping counters.", ""])
+                  "The Claude CLI counters and normalized OpenAI Responses counters are additive when complete. "
+                  "External adapters may use overlapping counters.", ""])
     combined_missing = sum(any(r.get(key) is None for key in TOKENS) for r in live)
-    if all(r["provider"] == "anthropic-claude-cli" for r in live):
+    if all(r["provider"] in {"anthropic-claude-cli", "openai-responses"} for r in live):
         token_total = sum((totals[f] for f in TOKENS), Decimal())
         lines.append(f"- Total token component sum: {display(token_total, combined_missing, len(live))}.")
         if cases and not combined_missing:
@@ -135,12 +138,51 @@ def write_reports(directory, manifest, run_checks, cases, production, ledger_mis
     if judge is None:
         lines.append("No model judge was run.")
     else:
-        usage_table(lines, judge.usage, len({item["case_id"] for item in judge.usage}))
-        _write(directory / "judge_usage.jsonl", "".join(canonical(x) + "\n" for x in judge.usage))
+        receipts = judge.state.attempts()
+        judge_usage = [receipt["usage"] for receipt in receipts]
+        requested = {item["case_id"] for item in receipts} | {a["case_id"] for a in judge.state.activities}
+        usage_table(lines, judge_usage, len(requested))
+        lines.extend(judge_execution(judge, receipts))
+        _write(directory / "judge_usage.jsonl", "".join(canonical(x) + "\n" for x in judge_usage))
+        _write(directory / "judge_diagnostics.jsonl", "".join(canonical(x) + "\n" for x in receipts))
         _write(directory / "judge_audit.jsonl", "".join(canonical(x) + "\n" for x in judge.audits))
     _write(directory / "usage_report.md", "\n".join(lines) + "\n")
 
 
 def _write(path, data):
-    with path.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(data)
+    staging = path.with_suffix(f".{uuid4().hex}.tmp")
+    try:
+        with staging.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(data)
+        os.replace(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def judge_execution(judge, receipts):
+    attempts = Counter((item["phase"], item["outcome"]) for item in receipts)
+    current = len(judge.state.new_attempts)
+    local_only = sum(item.get("diagnostics", {}).get("provider_invocation") is False for item in receipts)
+    inventory, assess = (Counter(a["resumed"] for a in judge.state.activities if a["phase"] == phase)
+                         for phase in ("inventory", "assess"))
+    lines = ["", "### Judge execution", "",
+             f"- Adapter attempts in this invocation: {current}. Historical receipts for the same payloads: {len(receipts) - current}.",
+             f"- Structured inventory phases: {inventory[False]} new, {inventory[True]} resumed.",
+             f"- Structured assessment phases: {assess[False]} new, {assess[True]} resumed.",
+             "- Resumed phases did not invoke the provider or duplicate the original metering."]
+    if local_only:
+        lines.append(f"- {local_only} recorded adapter attempt(s) failed locally before provider invocation.")
+    if judge.elapsed is not None:
+        lines.append(f"- Semantic wall time: {judge.elapsed:.2f} s.")
+        if judge.elapsed and assess[False]:
+            lines.append(f"- Observed throughput: {60 * assess[False] / judge.elapsed:.2f} fresh structured cases/minute "
+                         "for this invocation, including startup, media extraction and retries.")
+    for phase in ("inventory", "assess"):
+        durations = [r["usage"]["latency_ms"] / 1000 for r in judge.state.new_attempts.values()
+                     if r["phase"] == phase and r["outcome"] == "ok" and r["usage"].get("latency_ms") is not None]
+        if durations:
+            lines.append(f"- Successful fresh {phase} attempts: median {median(durations):.2f} s "
+                         f"(range {min(durations):.2f}–{max(durations):.2f} s).")
+    lines.extend(f"- {phase} / {outcome}: {count} attempt(s)." for (phase, outcome), count in sorted(attempts.items()))
+    lines.extend(f"- {warning}" for warning in sorted(judge.state.warnings))
+    return lines

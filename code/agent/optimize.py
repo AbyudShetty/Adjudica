@@ -14,6 +14,7 @@ from typing import Optional
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 
+from agent.metrics import F
 from agent.spec import Candidate, CompiledModel
 
 TOL = 1e-7
@@ -30,6 +31,7 @@ class Plan:
     status: str                                # optimal | infeasible | uncertified | held | verification_failed
     solver: str
     assumptions: list[str] = field(default_factory=list)
+    selected_options: list[dict] = field(default_factory=list)
 
     @property
     def total(self) -> Fraction:
@@ -190,14 +192,28 @@ def solve(model: CompiledModel) -> Plan:
     checks = verify(model, vals)
     if not all(c["ok"] for c in checks):
         return Plan([], model.budget, stages, [], checks, "verification_failed", solver, model.assumptions)
-    allocs = []
+    merged: dict[tuple[str, str], dict] = {}
+    selected_options = []
     for c in model.candidates:
         v = vals[c.var_id]
-        amt = v if c.kind == "divisible" else v * c.ub_usd
-        if amt > 0:
-            allocs.append({"ad_id": c.ad_id, "scope_id": c.scope_id, "amount": amt, "var_id": c.var_id, "kind": c.kind})
+        if v <= 0:
+            continue
+        if c.kind == "booking":
+            selected_options.append({"option_id": c.option_id, "var_id": c.var_id, "price": c.ub_usd,
+                                     "projected_outcomes": c.booking_outcomes, "projected_net": c.booking_net,
+                                     "components": [{"ad_id": p["ad_id"], "scope_id": p["scope_id"], "spend": p["spend"],
+                                                     "outcomes": p["outcomes"], "num": p["num"], "den": p["den"]} for p in c.components]})
+        for p in c.parts():
+            amt = v * F(p["spend"])
+            k = (p["ad_id"], p["scope_id"])
+            row = merged.setdefault(k, {"ad_id": k[0], "scope_id": k[1], "amount": Fraction(0), "var_ids": [], "kind": c.kind})
+            row["amount"] += amt
+            row["var_ids"].append(c.var_id)
+            if row["kind"] != c.kind:
+                row["kind"] = "mixed"
+    allocs = [dict(r, var_id=r["var_ids"][0]) for r in merged.values() if r["amount"] > 0]
     allocs.sort(key=lambda a: (-a["amount"], a["scope_id"], a["ad_id"]))
     total = sum((a["amount"] for a in allocs), Fraction(0))
     plan_status = "held" if model.hold_all else status
     return Plan(allocs, model.budget - total, stages, [c["check"] for c in checks if c.get("binding")], checks,
-                plan_status, solver, model.assumptions)
+                plan_status, solver, model.assumptions, selected_options)

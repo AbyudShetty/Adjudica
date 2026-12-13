@@ -4,6 +4,9 @@ Capabilities: schema-constrained JSON, application-controlled tools (the model r
 application dispatches them from a restricted registry), optional images, normalized usage.
 Adapters: ClaudeCLIProvider (live; `claude -p`, all built-in tools disabled, user/project settings, MCP and
 slash commands isolated) and FixtureProvider (offline tests). Credentials stay external to the repo.
+
+Every inference ATTEMPT (including retries and cache hits) gets an immutable attempt_id that appears in both
+usage.jsonl and the llm_call trace event, with prompt/schema hashes, resolved model and cache origin.
 """
 from __future__ import annotations
 
@@ -16,9 +19,10 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 from agent.contracts import UsageRecord, sha256_json
 
@@ -36,11 +40,15 @@ class Message:
 @dataclass
 class LLMResult:
     data: Optional[dict]
-    status: str                    # ok | error | schema_error | timeout
+    status: str                    # ok | error | schema_error | timeout | rate_limited
     usage: dict
     cache_hit: bool
     raw: Optional[str] = None
     error: Optional[str] = None
+    attempts: list[dict] = field(default_factory=list)   # [{attempt_id, status, error, latency_ms}]
+    prompt_sha256: Optional[str] = None
+    schema_sha256: Optional[str] = None
+    resolved_model: Optional[str] = None
 
 
 @dataclass
@@ -49,6 +57,11 @@ class Capabilities:
     images: bool
     tool_calls: str                # "application"
     usage_reporting: bool
+
+
+def payload_hashes(system: str, messages: list[Message], schema: dict) -> tuple[str, str]:
+    msgs = [{"text": m.text, "images": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in m.images]} for m in messages]
+    return sha256_json({"system": system, "messages": msgs}), sha256_json(schema)
 
 
 class Provider:
@@ -63,26 +76,48 @@ class Provider:
 
 
 class UsageSink:
-    """Thread-safe writer for usage.jsonl (UsageRecord lines)."""
+    """Thread-safe writer for usage.jsonl: one UsageRecord per attempt, keyed by an immutable attempt_id."""
 
     def __init__(self, path: Optional[Path], run_id: str):
-        self.path, self.run_id, self._lock, self._n = path, run_id, threading.Lock(), {}
+        self.path, self.run_id, self._lock = path, run_id, threading.Lock()
 
-    def record(self, *, case_id, role, provider, model, res: LLMResult, retries: int, latency_ms: int) -> str:
+    def record_attempt(self, *, case_id, role, provider, model, status, cache_hit, usage, attempt_id, latency_ms,
+                       retry_index, prompt_sha256, schema_sha256, resolved_model, cache_origin) -> None:
+        u = usage or {}
+        rec = UsageRecord(run_id=self.run_id, case_id=case_id, role=role, provider=provider, model=model,
+                          call_id=attempt_id, attempt_id=attempt_id, status=status, cache_hit=cache_hit,
+                          input_tokens=u.get("input_tokens"), output_tokens=u.get("output_tokens"),
+                          cache_creation_input_tokens=u.get("cache_creation_input_tokens"),
+                          cache_read_input_tokens=u.get("cache_read_input_tokens"), cost_usd_reported=u.get("cost_usd"),
+                          latency_ms=latency_ms, retries=retry_index, prompt_sha256=prompt_sha256, schema_sha256=schema_sha256,
+                          resolved_model=resolved_model, cache_origin=cache_origin)
+        if self.path:
+            with self._lock, open(self.path, "a", encoding="utf-8", newline="\n") as f:
+                f.write(rec.model_dump_json(by_alias=True) + "\n")
+
+
+class RateGate:
+    """Process-wide pacing shared by all threads: minimum spacing between call starts and a global cooldown
+    after a rate-limit response (so concurrent workers back off together instead of hammering the limit)."""
+
+    def __init__(self, min_interval_s: float = 0.0):
+        self.min_interval_s, self._lock, self._next_start, self.cooldown_until = min_interval_s, threading.Lock(), 0.0, 0.0
+        self.rate_limit_events = 0
+
+    def wait(self) -> float:
         with self._lock:
-            k = (case_id, role)
-            self._n[k] = self._n.get(k, 0) + 1
-            call_id = f"{case_id}:{role}:{self._n[k]}"
-            u = res.usage or {}
-            rec = UsageRecord(run_id=self.run_id, case_id=case_id, role=role, provider=provider, model=model, call_id=call_id,
-                              status=res.status, cache_hit=res.cache_hit, input_tokens=u.get("input_tokens"),
-                              output_tokens=u.get("output_tokens"), cache_creation_input_tokens=u.get("cache_creation_input_tokens"),
-                              cache_read_input_tokens=u.get("cache_read_input_tokens"), cost_usd_reported=u.get("cost_usd"),
-                              latency_ms=latency_ms, retries=retries)
-            if self.path:
-                with open(self.path, "a", encoding="utf-8", newline="\n") as f:
-                    f.write(rec.model_dump_json(by_alias=True) + "\n")
-            return call_id
+            now = time.time()
+            start = max(now, self._next_start, self.cooldown_until)
+            self._next_start = start + self.min_interval_s
+        delay = start - time.time()
+        if delay > 0:
+            time.sleep(delay)
+        return max(0.0, delay)
+
+    def rate_limited(self, seconds: float) -> None:
+        with self._lock:
+            self.rate_limit_events += 1
+            self.cooldown_until = max(self.cooldown_until, time.time() + seconds)
 
 
 class ResponseCache:
@@ -93,9 +128,8 @@ class ResponseCache:
         if root:
             root.mkdir(parents=True, exist_ok=True)
 
-    def key(self, provider: str, model: str, system: str, messages: list[Message], schema: dict) -> str:
-        msgs = [{"text": m.text, "images": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in m.images]} for m in messages]
-        return sha256_json({"p": provider, "m": model, "s": system, "msgs": msgs, "schema": schema})
+    def key(self, provider: str, model: str, prompt_sha: str, schema_sha: str) -> str:
+        return sha256_json({"p": provider, "m": model, "prompt": prompt_sha, "schema": schema_sha})
 
     def get(self, k: str) -> Optional[dict]:
         p = self.root / f"{k}.json" if self.root else None
@@ -117,13 +151,22 @@ def resolve_claude_exe() -> str:
     return str(native) if native.exists() else found
 
 
+def is_rate_limit(err: Optional[str]) -> bool:
+    e = (err or "").lower()
+    return "429" in e or ("rate" in e and "limit" in e) or "overloaded" in e or "529" in e
+
+
 class ClaudeCLIProvider(Provider):
     name = "anthropic-claude-cli"
 
     def __init__(self, model: str = "claude-sonnet-5-5", *, timeout_s: int = 300, max_retries: int = 4,
-                 cache: Optional[ResponseCache] = None, sink: Optional[UsageSink] = None, exe: Optional[str] = None):
+                 cache: Optional[ResponseCache] = None, sink: Optional[UsageSink] = None, exe: Optional[str] = None,
+                 gate: Optional[RateGate] = None, rate_limit_backoff_s: float = 60.0, max_rate_limit_wait_s: float = 3600.0):
         self.model, self.timeout_s, self.max_retries, self.cache, self.sink = model, timeout_s, max_retries, cache, sink
         self.exe = exe or resolve_claude_exe()
+        self.gate = gate or RateGate()
+        self.rate_limit_backoff_s = rate_limit_backoff_s
+        self.max_rate_limit_wait_s = max_rate_limit_wait_s   # quota windows observed to clear in minutes to tens of minutes
         self._workdir = Path(tempfile.mkdtemp(prefix="cc_rt_"))   # neutral cwd: no project CLAUDE.md / settings
 
     def capabilities(self) -> Capabilities:
@@ -163,37 +206,61 @@ class ClaudeCLIProvider(Provider):
         if result is None:
             return LLMResult(None, "error", {}, False, raw=p.stdout[-2000:], error=(p.stderr or "no result event")[-500:])
         u = result.get("usage") or {}
+        resolved = ",".join((result.get("modelUsage") or {}).keys()) or None
         usage = {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"),
                  "cache_creation_input_tokens": u.get("cache_creation_input_tokens"),
-                 "cache_read_input_tokens": u.get("cache_read_input_tokens"), "cost_usd": result.get("total_cost_usd"),
-                 "model_usage": list((result.get("modelUsage") or {}).keys())}
+                 "cache_read_input_tokens": u.get("cache_read_input_tokens"), "cost_usd": result.get("total_cost_usd")}
         data = result.get("structured_output")
         if result.get("is_error") or not isinstance(data, dict):
-            return LLMResult(None, "schema_error" if not result.get("is_error") else "error", usage, False,
-                             raw=str(result.get("result"))[:2000], error=str(result.get("api_error_status") or result.get("subtype")))
-        return LLMResult(data, "ok", usage, False, raw=None)
+            err = str(result.get("api_error_status") or result.get("subtype"))
+            st = "error" if result.get("is_error") else "schema_error"
+            return LLMResult(None, st, usage, False, raw=str(result.get("result"))[:2000], error=err, resolved_model=resolved)
+        return LLMResult(data, "ok", usage, False, resolved_model=resolved)
 
     def complete(self, system, messages, schema, *, role, case_id) -> LLMResult:
-        k = self.cache.key(self.name, self.model, system, messages, schema) if self.cache else None
+        psha, ssha = payload_hashes(system, messages, schema)
+        k = self.cache.key(self.name, self.model, psha, ssha) if self.cache else None
         if k and (hit := self.cache.get(k)):
-            res = LLMResult(hit["data"], "ok", hit["usage"], True)
+            aid = f"att-{uuid.uuid4().hex[:16]}"
             if self.sink:
-                self.sink.record(case_id=case_id, role=role, provider=self.name, model=self.model, res=res, retries=0, latency_ms=0)
-            return res
-        t0, res, attempt = time.time(), None, 0
-        for attempt in range(self.max_retries + 1):
+                self.sink.record_attempt(case_id=case_id, role=role, provider=self.name, model=self.model, status="ok", cache_hit=True,
+                                         usage=hit["usage"], attempt_id=aid, latency_ms=0, retry_index=0, prompt_sha256=psha,
+                                         schema_sha256=ssha, resolved_model=hit.get("resolved_model"), cache_origin="dev_cache")
+            return LLMResult(hit["data"], "ok", hit["usage"], True, prompt_sha256=psha, schema_sha256=ssha,
+                             resolved_model=hit.get("resolved_model"),
+                             attempts=[{"attempt_id": aid, "status": "ok", "cache_origin": "dev_cache"}])
+        attempts, res, i, limited_wait, errors = [], None, 0, 0.0, 0
+        while True:
+            waited = self.gate.wait()
+            aid, t0 = f"att-{uuid.uuid4().hex[:16]}", time.time()
             res = self._invoke(system, messages, schema)
+            lat = int((time.time() - t0) * 1000)
+            limited = res.status == "error" and is_rate_limit(res.error)
+            attempts.append({"attempt_id": aid, "status": "rate_limited" if limited else res.status, "error": res.error,
+                             "latency_ms": lat, "gate_wait_s": round(waited, 1)})
+            if self.sink:
+                self.sink.record_attempt(case_id=case_id, role=role, provider=self.name, model=self.model, status=res.status,
+                                         cache_hit=False, usage=res.usage, attempt_id=aid, latency_ms=lat, retry_index=i,
+                                         prompt_sha256=psha, schema_sha256=ssha, resolved_model=res.resolved_model, cache_origin=None)
             if res.status in ("ok", "schema_error"):
                 break
-            if attempt < self.max_retries:   # longer backoff for rate limits
-                time.sleep(min(120, (20 if "429" in str(res.error) else 3) * 2 ** attempt))
-        lat = int((time.time() - t0) * 1000)
-        if self.sink:
-            self.sink.record(case_id=case_id, role=role, provider=self.name, model=self.model, res=res, retries=attempt, latency_ms=lat)
-        if res.status in ("error", "timeout"):
-            raise ProviderUnavailable(f"{role}: {res.status} {res.error}")
+            if limited:   # rate limits: global cooldown, bounded by total wait (not by attempt count)
+                limited_wait += waited
+                cool = min(900.0, self.rate_limit_backoff_s * 2 ** min(i, 6))
+                if limited_wait + cool > self.max_rate_limit_wait_s:
+                    break
+                self.gate.rate_limited(cool)
+            else:         # other transient errors: bounded attempts
+                errors += 1
+                if errors > self.max_retries:
+                    break
+                time.sleep(min(60, 3 * 2 ** errors))
+            i += 1
+        res.attempts, res.prompt_sha256, res.schema_sha256 = attempts, psha, ssha
+        if res.status not in ("ok", "schema_error"):
+            raise ProviderUnavailable(f"{role}: {attempts[-1]['status']} {res.error}")
         if res.status == "ok" and k:
-            self.cache.put(k, {"data": res.data, "usage": res.usage})
+            self.cache.put(k, {"data": res.data, "usage": res.usage, "resolved_model": res.resolved_model})
         return res
 
 
@@ -210,7 +277,11 @@ class FixtureProvider(Provider):
 
     def complete(self, system, messages, schema, *, role, case_id) -> LLMResult:
         self.calls.append((role, case_id, messages))
-        res = LLMResult(self.responder(role, case_id, messages), "ok", {}, False)
+        psha, ssha = payload_hashes(system, messages, schema)
+        aid = f"att-{uuid.uuid4().hex[:16]}"
         if self.sink:
-            self.sink.record(case_id=case_id, role=role, provider=self.name, model=self.model, res=res, retries=0, latency_ms=0)
-        return res
+            self.sink.record_attempt(case_id=case_id, role=role, provider=self.name, model=self.model, status="ok", cache_hit=False,
+                                     usage={}, attempt_id=aid, latency_ms=0, retry_index=0, prompt_sha256=psha, schema_sha256=ssha,
+                                     resolved_model="fixture", cache_origin=None)
+        return LLMResult(self.responder(role, case_id, messages), "ok", {}, False, prompt_sha256=psha, schema_sha256=ssha,
+                         resolved_model="fixture", attempts=[{"attempt_id": aid, "status": "ok"}])

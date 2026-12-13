@@ -2,20 +2,23 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import csv
 from pathlib import Path
-import shlex
 import sys
+import time
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from evaluation.artifacts import case_artifacts, load_jsonl, load_output, load_requests, manifest_checks
 from evaluation.common import Check, Schemas, allocations, check, equal, number, read_json, strict_json, verdict
-from evaluation.decisions import audit_metrics, audit_plan, build_problem, measurements
+from evaluation.decisions import audit_capacity, audit_metrics, audit_plan, build_problem, measurements
 from evaluation.evidence import Dataset, verify_retrieval, verify_sources, source_refs
-from evaluation.judge import Judge, claude_command, media_attachments
+from evaluation.judge import Judge, media_attachments
+from evaluation.judge_state import JudgeState
+from evaluation.providers import ClaudeProvider, ExternalProvider, OpenAIProvider, claude_command
 from evaluation.reports import write_reports
 from evaluation.semantics import (
     audit_anchored_claims, audit_comparisons, audit_creative, audit_experiments,
@@ -48,8 +51,7 @@ def plan_receipt(events, row):
     return check("trace.plan_consistency", errors, "Trace plan and output amounts agree.")
 
 
-def assess_case(dataset, request, row, spec, result, events, judge, enabled):
-    evidence = dataset.case(request)
+def assess_case(evidence, row, spec, result, events):
     checks = [verify_retrieval(evidence, events)]
     if row is None or spec is None:
         checks.append(Check("case.assessment", "not_assessed",
@@ -71,25 +73,27 @@ def assess_case(dataset, request, row, spec, result, events, judge, enabled):
     try:
         problem = build_problem(evidence, histories, spec, requirements, stated_shared_cap(evidence))
         checks.extend(audit_plan(evidence, row, problem, result.get("plan") or {}))
+        checks.extend(audit_capacity(problem))
     except (KeyError, ValueError, TypeError, ZeroDivisionError) as exc:
         checks.append(Check("decision.model", "fail", f"Invalid allocation or decision constraint: {exc}", severity="critical"))
     checks.extend((audit_comparisons(evidence, row, spec), audit_creative(evidence, row, requirements),
                    audit_experiments(evidence, row, spec, requirements), audit_required_explanation(evidence, row)))
     if not row["rationale"].strip():
         checks.append(Check("output.rationale", "fail", "Required decision rationale is blank."))
-    if not judge or not enabled:
-        checks.append(Check("judge.semantic", "not_assessed",
-                            "Independent semantic judge was not run for this case. "
-                            "Free prose, omissions, media claims and interpretation fidelity cannot receive a clean verdict."))
-        return checks
+    return checks
+
+
+def assess_semantics(dataset_root, evidence, spec, row, judge):
     images, media_gaps = [], []
+    checks = []
+    requirements = discover(evidence)
     media_requested = requirements.media or any(
         evidence.catalog.get(rec.get("ad_variant_id"), {}).get("media_path")
         for rec in row["creative_recommendations_json"]
     )
     if media_requested:
         try:
-            images, media_gaps = media_attachments(dataset.root, evidence)
+            images, media_gaps = media_attachments(dataset_root, evidence)
         except (OSError, ImportError, ValueError) as exc:
             media_gaps = [f"independent media extraction failed: {exc}"]
         if requirements.media and not images:
@@ -97,6 +101,10 @@ def assess_case(dataset, request, row, spec, result, events, judge, enabled):
                                 + " | ".join(media_gaps)))
     checks.extend(judge.assess(evidence, spec, row, images, media_gaps))
     return checks
+
+
+UNASSESSED_JUDGE = Check("judge.semantic", "not_assessed",
+                         "No independent semantic result for this case. Open-ended mandatory checks remain unassessed.")
 
 
 def sample_agreement(dataset_dir, cases, rows):
@@ -189,13 +197,19 @@ def evaluate(args):
     run_checks.extend(Check("run.prompt_history", "warn", issue, severity="medium", mandatory=False)
                       for issue in prompt_issues)
     judge = None
-    if args.judge_command or args.judge == "claude":
+    if args.judge_command or args.judge:
         if not args.judge_model:
             raise ValueError("--judge-model is required when enabling a judge")
-        command = (strict_command(args.judge_command) if args.judge_command
-                   else claude_command(args.claude_executable))
-        judge = Judge(command, args.judge_model, manifest["run_id"], claude=args.judge == "claude",
-                      timeout=args.judge_timeout)
+        if args.judge_command:
+            provider = ExternalProvider(strict_command(args.judge_command))
+        elif args.judge == "claude":
+            provider = ClaudeProvider(claude_command(args.claude_executable), effort=args.judge_effort,
+                                      settings_source=args.claude_settings_source)
+        else:
+            provider = OpenAIProvider()
+        state = JudgeState(report_dir / "judge-state", resume=not args.judge_refresh)
+        judge = Judge(None, args.judge_model, manifest["run_id"], provider=provider,
+                      timeout=args.judge_timeout, attempts=args.judge_attempts, state=state)
         if manifest.get("model_config", {}).get("model") == args.judge_model:
             run_checks.append(Check("run.judge_independence", "warn",
                                     "Judge and producer use the same configured model identifier.",
@@ -204,6 +218,7 @@ def evaluate(args):
     if judge_cases - set(scope_coverage):
         raise ValueError("--judge-case must select cases in the run")
     summaries, trace_calls = [], Counter()
+    work = []
     with closing(Dataset(args.dataset)) as dataset:
         for cid in scope_coverage:
             request = requests[cid]
@@ -220,10 +235,19 @@ def evaluate(args):
             checks.extend(Check("trace.execution", "warn", warning, severity="medium", mandatory=False)
                           for warning in trace_warnings)
             try:
-                checks.extend(assess_case(dataset, request, row, spec, result, by_type, judge, cid in judge_cases))
+                evidence = dataset.case(request)
+                checks.extend(assess_case(evidence, row, spec, result, by_type))
             except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError) as exc:
                 checks.append(Check("case.assessment", "not_assessed", f"Malformed artifact or unsupported data: {exc}"))
+            else:
+                if row is not None and spec is not None:
+                    if judge and cid in judge_cases:
+                        work.append((len(summaries), evidence, spec, row))
+                    else:
+                        checks.append(UNASSESSED_JUDGE)
             summaries.append(verdict_record(request, steps, checks))
+    if judge:
+        evaluate_semantics(args.dataset, judge, args.judge_workers, work, summaries)
     production, missing, usage_errors, usage_warnings = production_usage(
         run_dir / "usage.jsonl", schemas, manifest, trace_calls
     )
@@ -239,6 +263,32 @@ def evaluate(args):
         sample_agreement(args.dataset, summaries, rows)
     write_reports(report_dir, manifest, run_checks, summaries, production, missing, usage_errors + usage_warnings, judge)
     return report_dir, summaries, run_checks
+
+
+def evaluate_semantics(dataset_root, judge, workers, work, summaries):
+    if workers < 1:
+        raise ValueError("--judge-workers must be positive")
+    started = time.monotonic()
+    executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="semantic-judge")
+    futures = {}
+    try:
+        for index, evidence, spec, row in work:
+            futures[index] = executor.submit(assess_semantics, dataset_root, evidence, spec, row, judge)
+        for index, future in futures.items():
+            try:
+                outcomes = future.result()
+            except Exception as exc:
+                outcomes = [Check("judge.semantic", "not_assessed",
+                                  f"Judge task failed before verdict ({type(exc).__name__}); inspect attempt receipts.")]
+            reviews = summaries[index]["checks"]
+            reviews.extend(outcomes)
+            summaries[index]["verdict"] = verdict(reviews)
+    except KeyboardInterrupt:
+        judge.stop.set()
+        raise
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+        judge.elapsed = time.monotonic() - started
 
 
 def strict_command(value):
@@ -259,11 +309,17 @@ def parser():
     options.add_argument("--prompts", type=Path, default=CODE / "prompts")
     options.add_argument("--report-dir", type=Path)
     judge = options.add_mutually_exclusive_group()
-    judge.add_argument("--judge", choices=("claude",))
+    judge.add_argument("--judge", choices=("claude", "openai"))
     judge.add_argument("--judge-command", help="JSON array of argv strings for the external judge")
     options.add_argument("--judge-model")
     options.add_argument("--claude-executable")
-    options.add_argument("--judge-timeout", type=int, default=120)
+    options.add_argument("--claude-settings-source", choices=("project", "user"), default="project",
+                         help="Use an isolated temporary project or explicitly load user CLI settings")
+    options.add_argument("--judge-timeout", type=float, default=120, help="Timeout in seconds per provider attempt")
+    options.add_argument("--judge-workers", type=int, default=1, help="Maximum concurrent semantic case reviews")
+    options.add_argument("--judge-attempts", type=int, default=3, help="Maximum attempts for a transiently failing phase")
+    options.add_argument("--judge-effort", default="low", help="Reasoning effort for Claude Code")
+    options.add_argument("--judge-refresh", action="store_true", help="Ignore successful judge checkpoints for this invocation")
     options.add_argument("--judge-case", action="append", help="Evaluate semantic domains for selected case IDs only")
     options.add_argument("--no-sample-reference", action="store_true")
     return options
@@ -273,6 +329,9 @@ def main():
     args = parser().parse_args()
     try:
         path, summaries, run_checks = evaluate(args)
+    except KeyboardInterrupt:
+        print("Evaluation interrupted. Completed phases and attempt receipts are available for resume.", file=sys.stderr)
+        return 130
     except (OSError, ValueError) as exc:
         print(f"Evaluation could not start: {exc}", file=sys.stderr)
         return 2
