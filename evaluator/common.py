@@ -132,3 +132,8 @@ def verdict(checks):
     ):
         return "FAIL"
     return "PASS_WITH_WARNINGS" if any(c.status != "pass" for c in checks) else "PASS"
+
+
+def deterministic_verdict(checks):
+    """The verdict without the model judge: what the independent code checks alone establish."""
+    return verdict([c for c in checks if not c.check_id.startswith("judge.")])

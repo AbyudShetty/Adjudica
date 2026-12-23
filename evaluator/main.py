@@ -13,7 +13,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from evaluator.artifacts import case_artifacts, load_jsonl, load_output, load_requests, manifest_checks
-from evaluator.common import Check, Schemas, allocations, check, equal, number, read_json, strict_json, verdict
+from evaluator.common import Check, Schemas, allocations, check, deterministic_verdict, equal, number, read_json, strict_json, verdict
 from evaluator.decisions import audit_capacity, audit_metrics, audit_plan, build_problem, measurements
 from evaluator.evidence import Dataset, verify_retrieval, verify_sources, source_refs
 from evaluator.judge import Judge, media_attachments
@@ -454,7 +454,7 @@ def main():
                  if case["sample_allocation_agreement"] is not None]
     if benchmark:
         print(f"Allocation agreement: {sum(benchmark)}/{len(benchmark)} samples")
-    print(f"Verdicts: {dict(totals)}. Reports: {path}")
+    print(f"Verdicts: {dict(totals)}. Without the judge: {dict(Counter(deterministic_verdict(case['checks']) for case in summaries))}. Reports: {path}")
     return int(totals["FAIL"] > 0 or any(result.status == "fail" for result in run_checks))
 
 

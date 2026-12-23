@@ -18,7 +18,7 @@ import re
 from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from campaign_agent.contracts import ValidationResult
 from campaign_agent.evidence import CaseEvidence
@@ -386,9 +386,11 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s.replace("’", "'").replace("“", '"').replace("”", '"')).strip().lower()
 
 
-def literal_numbers(text: str, corpus: str) -> list[str]:
-    """Digits in prose that are not placeholders, record ids, unit phrases, or verbatim quotes of visible text."""
+def literal_numbers(text: str, corpus: str, known_ids: Iterable[str] = ()) -> list[str]:
+    """Digits in prose that are not placeholders, record ids (incl. the spec's own option ids), unit phrases, or verbatim quotes of visible text."""
     t = PLACEHOLDER.sub(" ", text or "")
+    for k in sorted(set(known_ids), key=len, reverse=True):   # e.g. booking option "dallas-ad-28": an identifier, not a count
+        t = re.sub(rf"(?<![\w-]){re.escape(k)}(?![\w-])", " ", t, flags=re.I)
     t = ID_TOKEN.sub(" ", t)
     t = UNIT_PHRASE.sub(" ", t)
     for q in QUOTED.findall(t):
@@ -412,12 +414,13 @@ def render(text: str, facts: dict[str, dict], field: str, receipts: list) -> tup
     return PLACEHOLDER.sub(sub, text or ""), missing
 
 
-def entity_mentions(fact: dict, sentence: str, ev: CaseEvidence) -> bool:
+def entity_mentions(fact: dict, sentence: str, ev: CaseEvidence, option_ads: Optional[dict[str, list[str]]] = None) -> bool:
     ent = fact["entity"]
     keys = [ent.get(k) for k in ("ad_id", "scope_id", "delivery_id", "comparison_id", "arm_id", "segment_id", "option_id") if ent.get(k)]
     if not keys:
         return True
     names = list(keys)
+    names += (option_ads or {}).get(ent.get("option_id"), [])   # an option is also named by the ads it books
     if ent.get("region"):
         names.append(ent["region"])
     if ent.get("scope_id") in ev.scopes:
@@ -431,12 +434,14 @@ def entity_mentions(fact: dict, sentence: str, ev: CaseEvidence) -> bool:
 SENT = re.compile(r"[^.;!?]+[.;!?]?")
 
 
-def check_fields(out: dict, facts: dict[str, dict], ev: CaseEvidence, corpus: str) -> dict[str, list[str]]:
+def check_fields(out: dict, facts: dict[str, dict], ev: CaseEvidence, corpus: str,
+                 option_ads: Optional[dict[str, list[str]]] = None) -> dict[str, list[str]]:
     issues: dict[str, list[str]] = {}
+    known_ids = list(option_ads or {})
     for fname, text, ref_sid in text_fields(out):
         probs = []
         # creative `reference` holds a timestamp / copy line / image detail: validated by visual_grounding instead
-        lit = [] if fname.endswith(".reference") else literal_numbers(text, corpus)
+        lit = [] if fname.endswith(".reference") else literal_numbers(text, corpus, known_ids)
         if lit:
             probs.append(f"literal numbers {lit} (cite facts with {{{{F<n>}}}})")
         for fid in PLACEHOLDER.findall(text or ""):
@@ -451,7 +456,7 @@ def check_fields(out: dict, facts: dict[str, dict], ev: CaseEvidence, corpus: st
             for sent in SENT.findall(text or ""):
                 for fid in PLACEHOLDER.findall(sent):
                     fa = facts.get(fid)
-                    if fa and not entity_mentions(fa, PLACEHOLDER.sub(lambda m: "", sent), ev):
+                    if fa and not entity_mentions(fa, PLACEHOLDER.sub(lambda m: "", sent), ev, option_ads):
                         probs.append(f"entity_binding: {fid} ({fa['statistic']} of {fa['entity']}) used in a sentence that does not name that entity")
         if probs:
             issues[fname] = probs
@@ -531,6 +536,7 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
                             + [r[k] for r in ev.ab_tests for k in ("changed_element", "held_fixed")]
                             + [str(o.get("observation_text", "")) + " " + " ".join(o.get("visible_text") or []) for o in media_obs.values()]))
     corpus_copy = _norm(" ".join(a["ad_copy"] or "" for a in ev.ads.values()))
+    option_ads = {c.option_id: sorted({p["ad_id"] for p in c.components}) for c in model.candidates if c.kind == "booking" and c.option_id}
     visible = set(ev.records()) | set(media_obs) | {req.case_id, req.campaign_id}
     out: dict = {"creative_recommendations": [], "comparisons": [], "evidence_refs": [], "rationale": ""}
     issues: dict[str, list[str]] = {}
@@ -547,11 +553,14 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
             if res.status != "ok":
                 break
             out = res.data
-            issues = check_fields(out, fmap, ev, corpus)
-            vis = {f"creative[{i}]": visual_grounding(c, ev, media_obs, corpus_copy) for i, c in enumerate(out.get("creative_recommendations", []))}
-            for k, (ok, _, why) in vis.items():
-                if not ok:
-                    issues.setdefault(k + ".reference", []).append(f"visual grounding: {why}")
+            issues = check_fields(out, fmap, ev, corpus, option_ads)
+            inspected = sorted({o["ad_id"] for o in media_obs.values() if o.get("observation_status") == "ok"})
+            for i, c in enumerate(out.get("creative_recommendations", [])):
+                ok, _, why = visual_grounding(c, ev, media_obs, corpus_copy)
+                if not ok:   # name what IS inspected so the single repair pass can act on it
+                    issues.setdefault(f"creative[{i}].reference", []).append(
+                        f"visual grounding: {why} (ad {c.get('ad_variant_id')}; ads with a media observation: {inspected}; "
+                        "cite a detail of one of those, a verbatim copy line, or omit the reference)")
             bad_ids = [e.get("source_id") for e in out.get("evidence_refs", []) if e.get("source_id") not in visible]
             bad_cmp = [c.get("comparison_id") for c in out.get("comparisons", []) if c.get("status") == "analyzed"
                        and c.get("comparison_id") not in {r["comparison_id"] for r in ev.ab_tests}]
@@ -593,8 +602,8 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
             continue
         ok, obs_ids, why = visual_grounding(c, ev, media_obs, corpus_copy)
         for k in ("proposed_change", "reason", "reference"):
-            if c.get(k):
-                c[k], _ = render(c[k], fmap, f"creative[{i}].{k}", receipts)
+            if c.get(k):   # receipts address the emitted position: dropped items compact the list
+                c[k], _ = render(c[k], fmap, f"creative[{len(recs)}].{k}", receipts)
         if obs_ids:
             c["media_observation_ids"] = obs_ids
         if c.get("source_id") and c["source_id"] not in visible:
@@ -608,6 +617,7 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
     for i, c in enumerate(out.get("comparisons", [])):
         if any(k.startswith(f"comparison[{i}].") for k in hard):
             continue
+        mark = len(receipts)   # a dropped comparison must not leave receipts that point at the next one's position
         c = dict(c)
         for field in ("varied", "held_fixed"):
             c[field] = [render(value, fmap, f"comparison[{len(cmps)}].{field}[{index}]", receipts)[0]
@@ -619,6 +629,7 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
             if c.get("comparison_id") not in cmp_ids or not set(c.get("arms", [])) <= cmp_ids[c["comparison_id"]]:
                 results.append(ValidationResult(check_id=f"claims.comparison_id.{i}", severity="high", status="fail",
                                                 message=f"unknown comparison/arms {c.get('comparison_id')} {c.get('arms')}"))
+                del receipts[mark:]
                 continue
         else:
             c["comparison_id"] = None
@@ -634,13 +645,13 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
                         c[k] = ex[k]
         for k in ("finding", "decision_rule"):
             if c.get(k):
-                c[k], _ = render(c[k], fmap, f"comparison[{i}].{k}", receipts)
+                c[k], _ = render(c[k], fmap, f"comparison[{len(cmps)}].{k}", receipts)
         cmps.append(c)
     refs, seen = [], set()
     for i, e in enumerate(out.get("evidence_refs", [])):
         sid = e.get("source_id")
         if sid in visible and sid not in seen and f"evidence[{i}].detail" not in hard and f"evidence[{i}].detail" not in dropped_refs:
-            d, _ = render(e.get("detail", ""), fmap, f"evidence[{i}].detail", receipts)
+            d, _ = render(e.get("detail", ""), fmap, f"evidence[{len(refs)}].detail", receipts)
             refs.append({"source_id": sid, "detail": d}); seen.add(sid)
     for sid, detail in moved_sources:
         if sid not in seen:

@@ -12,6 +12,8 @@ python -m evaluator.main --run-dir runs/run-20261212T162827Z-f5cce327
 python -m pytest -q evaluator/tests
 ```
 
+Without a model judge every case is FAIL by design (the semantic check is mandatory). The report and console also print the deterministic verdict, which excludes the judge, and each case in `evaluation.json` carries `deterministic_verdict`.
+
 Use `--trace-dir` when the traces are outside the adjacent `traces/<run_id>/` tree. `--dataset`, `--schemas`, and `--prompts` locate the release and contract files. `--output` overrides the run's CSV, which is useful for validating a staged copy. `--report-dir` defaults to `<run-dir>/evaluation`. Reports are `evaluation.md`, `usage_report.md`, and a structured `evaluation.json`. Model-enabled reviews also write `judge_usage.jsonl`, `judge_diagnostics.jsonl`, and `judge_audit.jsonl`. Stage the two required reports under `evaluation/` inside the solution archive. Keep `judge-state/` outside the archive. It is local resumable execution state. The evaluator reads all expected case IDs for a scored manifest and flags an incomplete submission. Sample manifests may intentionally select a subset.
 
 Exit code 0 means there are no failed verdicts or failed run-level checks. Code 1 means a report was written with failures. Code 2 identifies setup or manifest errors that prevent evaluation. `PASS_WITH_WARNINGS` allows non-material warnings. Failed hard requirements, unsupported material claims, and unassessed mandatory checks produce `FAIL`. In the default deterministic mode, open-ended semantics remain unassessed. Read individual checks to distinguish verified defects from gaps in evaluation capability.

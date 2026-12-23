@@ -30,6 +30,9 @@ DEFAULT_MODEL = {"claude-cli": "claude-sonnet-5-5", "codex-cli": "gpt-6.2-sol", 
                  "copilot-cli": "auto"}
 
 
+TEXT_ONLY = {"antigravity-cli"}   # providers that cannot inspect images (kept in sync with capabilities() by a test)
+
+
 def make_provider(args, run_dir: Path, run_id: str):
     if args.provider == "none":
         return None
@@ -60,6 +63,12 @@ def cmd_run(args) -> int:
     if args.requests == "scored" and not args.allow_scored:
         print("refusing scored run without --allow-scored", file=sys.stderr)
         return 2
+    if args.provider in TEXT_ONLY and not args.allow_text_only:
+        print(f"refusing: {args.provider} cannot inspect images, so media-dependent cases would be held or ungrounded. "
+              "Use an image-capable provider, or pass --allow-text-only for text-only experiments.", file=sys.stderr)
+        return 2
+    if args.provider == "copilot-cli" and (args.model or DEFAULT_MODEL["copilot-cli"]) == "auto":
+        print("warning: copilot-cli model is 'auto'; the model can differ between calls. Pin one with --model.", file=sys.stderr)
     ds = Dataset()
     reqs = ds.requests(FILES[args.requests])
     if args.cases:
@@ -198,6 +207,7 @@ def main() -> int:
     r.add_argument("--worker-label", choices=["reserve", "recovery", "repairs"], help="Keep a concurrent worker's authentic usage ledger separate")
     r.add_argument("--finalize", action="store_true", help="Assemble the full CSV from existing verified checkpoints without inference")
     r.add_argument("--allow-scored", action="store_true")
+    r.add_argument("--allow-text-only", action="store_true", help="permit a provider that cannot inspect images")
     r.add_argument("--dev-cache", action="store_true", help="development response cache under .cache/ (never packaged)")
     s = sub.add_parser("smoke")
     s.add_argument("--provider", choices=["claude-cli", "codex-cli", "copilot-cli", "antigravity-cli"], default="claude-cli")

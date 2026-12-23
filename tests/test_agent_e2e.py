@@ -142,3 +142,25 @@ def test_ordering_probe_only_when_plans_differ(ds, sample_requests):
     assert [r.check_id for r in ordering_probe(pf, ev)] == ["probe.objective_ordering"]
     ev1 = ds.case_view(sample_requests["case_04"])            # one fundable placement: orderings agree
     assert ordering_probe(DecisionSpec(case_id="case_04"), ev1) == []
+
+
+def test_claim_receipts_address_emitted_positions(ds, sample_requests, tmp_path):
+    """Dropped model items compact the output lists; a receipt's field index must follow the emitted position."""
+    import re
+    base = responder_factory()
+
+    def respond(role, case_id, messages):
+        out = base(role, case_id, messages)
+        if "evidence_refs" in out:
+            funnel = fact_id(messages[0].text.split("CONTEXT")[0], "funnel_count", delivery_id="delivery_01")
+            out = out | {"evidence_refs": [{"source_id": "secondary-report_05", "detail": "future"},   # invisible: dropped, shifts the rest
+                                           {"source_id": "outcome-report_01", "detail": f"{{{{{funnel}}}}} installs"}]}
+        return out
+
+    res = run_case(ds, sample_requests["case_01"], FixtureProvider(respond), "run-test", tmp_path / "traces", tmp_path / "work")
+    refs = res.row["evidence_refs_json"]
+    receipts = [c for c in res.claims if c["field"].startswith("evidence[")]
+    assert receipts, "the funnel claim should be receipted"
+    for c in receipts:
+        position = int(re.match(r"evidence\[(\d+)\]\.detail", c["field"]).group(1))
+        assert refs[position]["source_id"] in c["sources"], (c["field"], refs[position]["source_id"])

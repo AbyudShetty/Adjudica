@@ -357,3 +357,20 @@ def test_trace_tampering_hash_and_order(tmp_path, example, schemas):
     events[-1]["seq"] = events[-2]["seq"]
     events[-1]["payload"]["output_row_sha256"] = "0" * 64
     assert "sequence" in " ".join(run()) and "authenticate" in " ".join(run())
+
+
+def test_experiment_request_cue_ignores_completed_tests_and_test_drives():
+    from evaluator.semantics import EXPERIMENT
+    for text in ("Review the A/B report for retained orders.", "Explain the completed test.", "Count one attended test drive.",
+                 "caps the first exercise test failure rate at 12%?", "what did the historical test isolate?"):
+        assert not EXPERIMENT.search(text), text
+    for text in ("Propose one follow-up A/B test.", "Design a test for the next pickup flight.", "Assess a separate test slot."):
+        assert EXPERIMENT.search(text), text
+
+
+def test_deterministic_verdict_excludes_the_unrun_judge():
+    from evaluator.common import Check, deterministic_verdict, verdict
+    checks = [Check("output.schema", "pass", "ok"), Check("judge.semantic", "not_assessed", "no judge")]
+    assert verdict(checks) == "FAIL" and deterministic_verdict(checks) == "PASS"
+    checks.append(Check("receipts.claims", "fail", "bad"))
+    assert deterministic_verdict(checks) == "FAIL"

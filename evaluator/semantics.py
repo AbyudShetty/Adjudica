@@ -28,9 +28,11 @@ TEST_FEE = re.compile(
     r"|(?:setup(?: charge| fee)?|one.time fee)\s+(?:is\s+)?\$" + AMOUNT
     + r"|\$" + AMOUNT + r"\s+(?:readout|setup)(?: (?:setup|charge|fee))?\s+once\b)", re.I
 )
+# Cues for a REQUESTED (future) experiment. A completed/existing test, an "A/B report", a test drive or a test failure are not requests.
+_PAST = r"(?:completed|existing|finished|historical|past|prior|recorded)"
 EXPERIMENT = re.compile(
-    r"\b(?:a/b|follow.up test|test (?:slot|both arms)|future test|controlled (?:test|comparison)|"
-    r"(?:a|one|next|an?|the) (?:[a-z-]+ ){0,3}(?:test|experiment)\b(?![- ]mode))", re.I
+    r"\b(?:a/b(?! (?:report|result|readout))|follow.up test|test (?:slot|both arms)|future test|controlled (?:test|comparison)|"
+    rf"(?:a|one|next|an?|the) (?:(?!{_PAST}\b)[a-z-]+ ){{0,3}}(?:test|experiment)\b(?![- ](?:mode|drive|failure)))", re.I
 )
 MEDIA_REQUEST = re.compile(r"timestamp|actual footage|served (?:footage|playback|window)|same master|shoe still|inspect the (?:video|image)", re.I)
 REFUSAL = re.compile(r"\b(?:no|not|never|must|only|exclude|ineligible|prohibit|closed|pause|reject|clear(?:ed|ance)|reserve|hold|without)\b", re.I)

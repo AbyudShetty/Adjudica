@@ -6,7 +6,7 @@ import os
 from statistics import median
 from uuid import uuid4
 
-from .common import canonical
+from .common import canonical, deterministic_verdict
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 COST = "cost_usd_reported"
@@ -91,6 +91,7 @@ def write_reports(directory, manifest, run_checks, cases, production, ledger_mis
     directory.mkdir(parents=True, exist_ok=True)
     run_id = manifest["run_id"]
     verdicts = Counter(case["verdict"] for case in cases)
+    deterministic = Counter(deterministic_verdict(case["checks"]) for case in cases)
     judged = sum(any(c.check_id.startswith("judge.") and c.status in {"pass", "fail"}
                      for c in case["checks"]) for case in cases)
     bench = Counter(case["sample_allocation_agreement"] for case in cases)
@@ -99,6 +100,8 @@ def write_reports(directory, manifest, run_checks, cases, production, ledger_mis
         "", f"Verdicts among {len(cases)} evaluated cases: " + ", ".join(
             f"{label} {verdicts[label]}" for label in ("PASS", "PASS_WITH_WARNINGS", "FAIL")
         ) + ".", f"Cases with a definitive model-judge result on at least one domain: {judged}/{len(cases)}.",
+        "Deterministic verdicts (model judge excluded): " + ", ".join(
+            f"{label} {deterministic[label]}" for label in ("PASS", "PASS_WITH_WARNINGS", "FAIL")) + ".",
         "Allocation agreement is a sample regression only. Check-level results determine the full verdict.",
     ]
     if bench[True] or bench[False]:
@@ -129,7 +132,8 @@ def write_reports(directory, manifest, run_checks, cases, production, ledger_mis
     _write(directory / "evaluation.json", json.dumps({
         "run_id": run_id, "requests_file": manifest["requests_file"],
         "run_checks": [asdict(c) for c in run_checks],
-        "cases": [dict(case, checks=[asdict(c) for c in case["checks"]]) for case in cases],
+        "cases": [dict(case, deterministic_verdict=deterministic_verdict(case["checks"]), checks=[asdict(c) for c in case["checks"]])
+                  for case in cases],
     }, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     lines = ["# Token usage and cost", "", f"Run `{run_id}`. Requests in manifest: {len(manifest['case_ids'])}.",
              "", "Counts are provider-reported measurements in the run ledger. Cost fields are provider estimates "

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from campaign_agent.compose import build_facts, check_fields, experiment_feasibility, literal_numbers
+from campaign_agent.compose import build_facts, check_fields, entity_mentions, experiment_feasibility, literal_numbers
 from campaign_agent.contracts import SourceRef
 from campaign_agent.evidence import Dataset
 from campaign_agent.interpret import enforce_obligations
@@ -438,3 +438,24 @@ def test_comparison_row_cannot_back_report_numbers_but_core_refs_supply_them(tmp
     facts, _ = build_facts(ev, spec, model, plan, {}, [])
     ids = {sid for sid, _ in core_refs(ev, plan, model, facts)}
     assert {"outcome-report_2", "outcome-report_1"} <= ids       # the arm-level reports are cited directly
+
+
+def test_text_only_providers_are_refused_unless_allowed(capsys):
+    import argparse
+    import campaign_agent.cli as m
+    from campaign_agent.llm import AntigravityCLIProvider, ClaudeCLIProvider, CodexCLIProvider, CopilotCLIProvider
+    for name, cls in {"antigravity-cli": AntigravityCLIProvider, "claude-cli": ClaudeCLIProvider,
+                      "codex-cli": CodexCLIProvider, "copilot-cli": CopilotCLIProvider}.items():
+        assert (name in m.TEXT_ONLY) == (not cls(exe="x").capabilities().images)
+    args = argparse.Namespace(requests="sample", provider="antigravity-cli", allow_text_only=False, allow_scored=False)
+    assert m.cmd_run(args) == 2 and "cannot inspect images" in capsys.readouterr().err
+
+
+def test_option_ids_are_identifiers_and_options_are_named_by_their_ads(ds, sample_requests):
+    # booking option ids such as "dallas-ad-28" are spec labels, not numeric claims
+    assert literal_numbers("Book dallas-ad-28 over dallas-ad-29.", "", ["dallas-ad-28", "dallas-ad-29"]) == []
+    assert literal_numbers("Book dallas-ad-28 for 28 orders.", "", ["dallas-ad-28"]) == ["28"]
+    ev = ds.case_view(sample_requests["case_01"])
+    fact = {"entity": {"option_id": "dallas-ad-28"}}
+    assert not entity_mentions(fact, "ad_28 projects more orders", ev)
+    assert entity_mentions(fact, "ad_28 projects more orders", ev, {"dallas-ad-28": ["ad_28"]})
