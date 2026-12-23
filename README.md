@@ -27,8 +27,8 @@ docs/             problem statement, ADR, contracts, design history
 
 ## Status
 
-- Done: evidence layer with as-of cutoff, exact metrics, LP/MILP optimizer, obligation-checked interpretation, claim receipts, independent evaluator, four CLI providers (Claude, Codex, Copilot, Antigravity), resumable checkpointed runs. 171 tests pass.
-- Open: the full 500-request run is incomplete (about 160 cases were checkpointed under the old layout; checkpoints are tied to a code fingerprint, so a new run is needed). Pilot evaluation still flags claim-binding and test-feasibility failures on a few cases.
+- Done: evidence layer with as-of cutoff, exact metrics, LP/MILP optimizer, obligation-checked interpretation, claim receipts, independent evaluator, four CLI providers (Claude, Codex, Copilot, Antigravity), resumable checkpointed runs. The test suite passes.
+- Open: the full 500-request run is not done. See `docs/ROADMAP.md` for the audit findings and the phased plan.
 
 ## Setup
 

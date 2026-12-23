@@ -1,5 +1,5 @@
 """Run analysis: allocation match vs worked plans (sample runs only), statuses, unresolved obligations, tool use, usage, throughput."""
-import argparse, collections, csv, datetime as dt, glob, json, sys
+import argparse, collections, csv, datetime as dt, glob, json
 from pathlib import Path
 CODE = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser(); ap.add_argument("run"); ap.add_argument("--samples", action="store_true"); a = ap.parse_args()
@@ -26,7 +26,7 @@ print("media:", dict(collections.Counter(o["origin"].split(":")[0] for c in case
       "| creative recs", sum(len(c["output_row"]["creative_recommendations_json"]) for c in cases.values()),
       "| allocations", sum(len(c["output_row"]["allocations_json"]) for c in cases.values()),
       "| held/zero-alloc cases", [cid for cid, c in cases.items() if not c["output_row"]["allocations_json"]])
-U = [json.loads(l) for l in open(R / "usage.jsonl")]
+U = [json.loads(l) for l in open(R / "usage.jsonl", encoding="utf-8")]
 by = collections.defaultdict(lambda: [0, 0, 0, 0.0, 0, 0])
 for u in U:
     b = by[(u["provider"], u["role"])]; b[0] += 1; b[1] += (u["input_tokens"] or 0) + (u["cache_creation_input_tokens"] or 0) + (u["cache_read_input_tokens"] or 0)

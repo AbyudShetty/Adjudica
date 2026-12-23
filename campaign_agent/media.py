@@ -121,6 +121,13 @@ def resolve_window(ev: CaseEvidence, ad_id: str, delivery_id: Optional[str], sta
     return paths, (int(start_ms), int(end_ms)), "requested_window"
 
 
+def _can_see(provider: Provider) -> bool:
+    try:
+        return provider.capabilities().images
+    except NotImplementedError:   # test doubles without a capability declaration
+        return True
+
+
 def inspect_media(ev: CaseEvidence, provider: Provider, workdir: Path, *, ad_id: str, question: str,
                   delivery_id: Optional[str] = None, start_ms: Optional[int] = None, end_ms: Optional[int] = None,
                   frames: int = 8, purpose: str = "creative_claim", origin: str = "model") -> dict:
@@ -131,6 +138,9 @@ def inspect_media(ev: CaseEvidence, provider: Provider, workdir: Path, *, ad_id:
     if not paths:
         return obs | {"observation_id": None, "extraction_status": "no_media", "observation_text": "Text-only ad: no media asset.",
                       "copy": ev.ads[ad_id]["ad_copy"]}
+    if not _can_see(provider):   # never ask a text-only provider to "look": it would return an empty, plausible-looking observation
+        return obs | {"observation_id": None, "extraction_status": "ok", "observation_status": "failed",
+                      "error": f"provider {provider.name} cannot inspect images"}
     workdir.mkdir(parents=True, exist_ok=True)
     if paths[0].suffix.lower() == ".mp4":
         dur = video_duration_ms(paths[0])

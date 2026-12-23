@@ -1,11 +1,9 @@
 """Regression tests for the evaluator-driven fixes (synthetic or sample evidence, no live model)."""
 import json
-from fractions import Fraction as Fr
-from pathlib import Path
 
 import pytest
 
-from campaign_agent.compose import Facts, build_facts, check_fields, experiment_feasibility, literal_numbers
+from campaign_agent.compose import build_facts, check_fields, experiment_feasibility, literal_numbers
 from campaign_agent.contracts import SourceRef
 from campaign_agent.evidence import Dataset
 from campaign_agent.interpret import enforce_obligations
@@ -290,7 +288,7 @@ def test_missing_deliverable_detected(ds, sample_requests):
 
 
 def test_resume_refuses_provider_switch_and_checkpoints_record_provenance(ds, sample_requests, tmp_path, monkeypatch):
-    import json as _json, sys, types
+    import types
     import campaign_agent.cli as m
     from campaign_agent.agent import load_checkpoint, run_case, save_case
     res = run_case(ds, sample_requests["case_04"], None, "run-t", None, tmp_path)

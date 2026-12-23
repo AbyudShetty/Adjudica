@@ -24,7 +24,7 @@ from campaign_agent.contracts import ValidationResult
 from campaign_agent.evidence import CaseEvidence
 from campaign_agent.llm import Message, Provider
 from campaign_agent.media import fmt_ms
-from campaign_agent.metrics import Assessment, F, compare, pair_metrics, round2
+from campaign_agent.metrics import Assessment, F, compare, pair_metrics
 from campaign_agent.optimize import Plan
 from campaign_agent.output import allocation_rows, metric_row, num_out
 from campaign_agent.spec import CompiledModel, DecisionSpec, effective_limit

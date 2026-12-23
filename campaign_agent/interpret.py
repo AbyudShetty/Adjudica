@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from pydantic import ValidationError
 
@@ -17,7 +17,7 @@ from campaign_agent.evidence import CaseEvidence
 from campaign_agent.llm import Message, Provider
 from campaign_agent import obligations as evob
 from campaign_agent.media import inspect_media
-from campaign_agent.metrics import round2, run_calculator
+from campaign_agent.metrics import run_calculator
 from campaign_agent.optimize import solve
 from campaign_agent.output import metric_row
 from campaign_agent.spec import DecisionSpec, Obligation, Selector, compile_spec, coverage_gaps, validate_spec

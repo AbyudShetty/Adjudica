@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
-import json
 import os
 
 from .common import canonical, digest, strict_json

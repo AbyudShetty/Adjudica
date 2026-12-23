@@ -3,7 +3,8 @@ import os
 
 import pytest
 
-from campaign_agent.media import extract_frames, fmt_ms, resolve_window
+from campaign_agent.llm import AntigravityCLIProvider
+from campaign_agent.media import extract_frames, fmt_ms, inspect_media, resolve_window
 
 
 def test_delivered_window_resolution_and_boundaries(ds, sample_requests):
@@ -30,6 +31,13 @@ def test_frames_come_from_requested_window(ds, sample_requests):
 
 
 @pytest.mark.skipif(os.environ.get("RUN_LIVE") != "1", reason="live model smoke test (set RUN_LIVE=1)")
+def test_text_only_provider_is_never_asked_to_inspect_images(ds, sample_requests, tmp_path):
+    ev = ds.case_view(sample_requests["case_01"])
+    provider = AntigravityCLIProvider(exe="agy-not-installed")   # images=False; any model call would raise
+    obs = inspect_media(ev, provider, tmp_path, ad_id="ad_13", delivery_id="delivery_03", question="Is a product shown?")
+    assert obs["observation_status"] == "failed" and "cannot inspect images" in obs["error"] and obs["observation_id"] is None
+
+
 def test_live_provider_smoke():
     from campaign_agent.evidence import DATASET_DIR
     from campaign_agent.llm import ClaudeCLIProvider, Message

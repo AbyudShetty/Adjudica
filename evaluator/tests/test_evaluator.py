@@ -1,5 +1,4 @@
 from collections import defaultdict
-from copy import deepcopy
 from fractions import Fraction as F
 import csv
 import json

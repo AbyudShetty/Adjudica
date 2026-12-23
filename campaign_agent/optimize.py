@@ -15,7 +15,7 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 from campaign_agent.metrics import F
-from campaign_agent.spec import Candidate, CompiledModel
+from campaign_agent.spec import CompiledModel
 
 TOL = 1e-7
 STAGE_SLACK = 1e-6
