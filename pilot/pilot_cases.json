@@ -1,0 +1,238 @@
+{
+  "selection": "stratified greedy set cover over input characteristics (no outcomes or answers used)",
+  "seed": "20261213",
+  "n": 20,
+  "pool": 500,
+  "case_ids": [
+    "case_88",
+    "case_138",
+    "case_158",
+    "case_161",
+    "case_168",
+    "case_189",
+    "case_251",
+    "case_273",
+    "case_293",
+    "case_333",
+    "case_364",
+    "case_386",
+    "case_389",
+    "case_409",
+    "case_434",
+    "case_442",
+    "case_457",
+    "case_559",
+    "case_597",
+    "case_642"
+  ],
+  "coverage": {
+    "commercial_terms": 4,
+    "completed_comparison_question": 4,
+    "counterfactual_calc": 3,
+    "creative_request": 3,
+    "dated_limit_versions": 7,
+    "fixed_booking_or_reservation": 3,
+    "has_ab_test": 5,
+    "has_video_segments": 2,
+    "ineligible_scope_with_data": 11,
+    "limit_reason_text": 4,
+    "measurement_definition_text": 9,
+    "media_dependent_eligibility": 3,
+    "min_evidence_threshold": 2,
+    "mixed_review_windows": 2,
+    "multi_delivery_pair": 2,
+    "multiple_secondary_metrics": 2,
+    "null_scope_cap": 3,
+    "objective:cost_per_outcome": 13,
+    "objective:max_confirmed_outcomes": 3,
+    "objective:net_value": 4,
+    "operator:>=": 2,
+    "peer_reference": 2,
+    "pending_secondary_visible": 2,
+    "portfolio_or_market_rate": 2,
+    "reporting_ambiguity_text": 2,
+    "scopes>=3": 4,
+    "shared_or_crossing_cap": 2,
+    "test_pricing_or_timing": 2
+  },
+  "uncovered_strata": [],
+  "pool_frequency": {
+    "commercial_terms": 58,
+    "counterfactual_calc": 9,
+    "objective:net_value": 52,
+    "objective:cost_per_outcome": 418,
+    "measurement_definition_text": 210,
+    "ineligible_scope_with_data": 332,
+    "null_scope_cap": 73,
+    "has_ab_test": 96,
+    "min_evidence_threshold": 40,
+    "peer_reference": 57,
+    "scopes>=3": 101,
+    "test_pricing_or_timing": 19,
+    "completed_comparison_question": 61,
+    "dated_limit_versions": 142,
+    "limit_reason_text": 100,
+    "creative_request": 42,
+    "reporting_ambiguity_text": 16,
+    "media_dependent_eligibility": 45,
+    "objective:max_confirmed_outcomes": 30,
+    "multi_delivery_pair": 10,
+    "fixed_booking_or_reservation": 19,
+    "has_video_segments": 26,
+    "multiple_secondary_metrics": 10,
+    "mixed_review_windows": 10,
+    "operator:>=": 10,
+    "shared_or_crossing_cap": 18,
+    "pending_secondary_visible": 12,
+    "portfolio_or_market_rate": 2
+  },
+  "cases": {
+    "case_88": [
+      "creative_request",
+      "dated_limit_versions",
+      "fixed_booking_or_reservation",
+      "limit_reason_text",
+      "objective:cost_per_outcome",
+      "test_pricing_or_timing"
+    ],
+    "case_138": [
+      "completed_comparison_question",
+      "dated_limit_versions",
+      "limit_reason_text",
+      "media_dependent_eligibility",
+      "objective:cost_per_outcome",
+      "test_pricing_or_timing"
+    ],
+    "case_158": [
+      "commercial_terms",
+      "counterfactual_calc",
+      "objective:net_value"
+    ],
+    "case_161": [
+      "completed_comparison_question",
+      "has_ab_test",
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "multi_delivery_pair",
+      "objective:cost_per_outcome",
+      "scopes>=3"
+    ],
+    "case_168": [
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "null_scope_cap",
+      "objective:cost_per_outcome"
+    ],
+    "case_189": [
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "mixed_review_windows",
+      "multiple_secondary_metrics",
+      "objective:cost_per_outcome",
+      "operator:>=",
+      "pending_secondary_visible",
+      "reporting_ambiguity_text"
+    ],
+    "case_251": [
+      "completed_comparison_question",
+      "has_ab_test",
+      "ineligible_scope_with_data",
+      "objective:cost_per_outcome"
+    ],
+    "case_273": [
+      "commercial_terms",
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "objective:net_value",
+      "peer_reference",
+      "scopes>=3"
+    ],
+    "case_293": [
+      "dated_limit_versions",
+      "fixed_booking_or_reservation",
+      "has_video_segments",
+      "objective:max_confirmed_outcomes",
+      "portfolio_or_market_rate"
+    ],
+    "case_333": [
+      "dated_limit_versions",
+      "null_scope_cap",
+      "objective:cost_per_outcome",
+      "shared_or_crossing_cap"
+    ],
+    "case_364": [
+      "commercial_terms",
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "objective:net_value",
+      "peer_reference",
+      "scopes>=3"
+    ],
+    "case_386": [
+      "dated_limit_versions",
+      "null_scope_cap",
+      "objective:cost_per_outcome",
+      "shared_or_crossing_cap"
+    ],
+    "case_389": [
+      "counterfactual_calc",
+      "ineligible_scope_with_data",
+      "measurement_definition_text",
+      "mixed_review_windows",
+      "multiple_secondary_metrics",
+      "objective:cost_per_outcome",
+      "operator:>="
+    ],
+    "case_409": [
+      "completed_comparison_question",
+      "creative_request",
+      "dated_limit_versions",
+      "has_ab_test",
+      "ineligible_scope_with_data",
+      "limit_reason_text",
+      "measurement_definition_text",
+      "media_dependent_eligibility",
+      "objective:cost_per_outcome"
+    ],
+    "case_434": [
+      "ineligible_scope_with_data",
+      "objective:cost_per_outcome",
+      "scopes>=3"
+    ],
+    "case_442": [
+      "dated_limit_versions",
+      "fixed_booking_or_reservation",
+      "has_video_segments",
+      "objective:max_confirmed_outcomes",
+      "portfolio_or_market_rate"
+    ],
+    "case_457": [
+      "creative_request",
+      "has_ab_test",
+      "ineligible_scope_with_data",
+      "limit_reason_text",
+      "media_dependent_eligibility",
+      "multi_delivery_pair",
+      "objective:cost_per_outcome"
+    ],
+    "case_559": [
+      "commercial_terms",
+      "measurement_definition_text",
+      "min_evidence_threshold",
+      "objective:net_value"
+    ],
+    "case_597": [
+      "measurement_definition_text",
+      "min_evidence_threshold",
+      "objective:max_confirmed_outcomes"
+    ],
+    "case_642": [
+      "counterfactual_calc",
+      "has_ab_test",
+      "ineligible_scope_with_data",
+      "objective:cost_per_outcome",
+      "pending_secondary_visible",
+      "reporting_ambiguity_text"
+    ]
+  }
+}

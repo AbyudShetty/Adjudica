@@ -27,20 +27,9 @@ venv/
 
 # Local inference caches and generated runs
 .cache/
-/code/runs/
-/code/traces/
-
-# Development transcript and exported coding traces
-/log.txt
-/agent_traces/
-/chat_transcript/
-
-# Generated submission artifacts
+/runs/
+/traces/
 /output.csv
-/code.zip
-/chat_transcript.zip
-/code/evaluation/evaluation.md
-/code/evaluation/usage_report.md
 
 # Editor and OS artifacts
 .vscode/

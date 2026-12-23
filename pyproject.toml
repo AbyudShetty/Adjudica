@@ -1,0 +1,12 @@
+[project]
+name = "campaign-budget-agent"
+version = "0.2.0"
+description = "Evidence-grounded campaign budget allocation agent with an independent evaluator"
+requires-python = ">=3.10"
+
+[project.scripts]
+campaign-agent = "campaign_agent.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "evaluator/tests"]
+pythonpath = ["."]
