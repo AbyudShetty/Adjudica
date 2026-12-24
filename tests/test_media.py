@@ -30,7 +30,6 @@ def test_frames_come_from_requested_window(ds, sample_requests):
     assert fmt_ms(3000) == "00:03" and fmt_ms(7800) == "00:07.8"
 
 
-@pytest.mark.skipif(os.environ.get("RUN_LIVE") != "1", reason="live model smoke test (set RUN_LIVE=1)")
 def test_text_only_provider_is_never_asked_to_inspect_images(ds, sample_requests, tmp_path):
     ev = ds.case_view(sample_requests["case_01"])
     provider = AntigravityCLIProvider(exe="agy-not-installed")   # images=False; any model call would raise
@@ -38,6 +37,7 @@ def test_text_only_provider_is_never_asked_to_inspect_images(ds, sample_requests
     assert obs["observation_status"] == "failed" and "cannot inspect images" in obs["error"] and obs["observation_id"] is None
 
 
+@pytest.mark.skipif(os.environ.get("RUN_LIVE") != "1", reason="live model smoke test (set RUN_LIVE=1)")
 def test_live_provider_smoke():
     from campaign_agent.evidence import DATASET_DIR
     from campaign_agent.llm import ClaudeCLIProvider, Message
