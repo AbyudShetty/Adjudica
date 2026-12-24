@@ -284,11 +284,14 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
         if repairs == 0:
             failures += [r for r in results if r.check_id.startswith("probe.") and r.check_id != "probe.objective_ordering"]
         tracer.emit("spec_validated", {"results": results, "coverage_gaps": gaps})
-        if (failures or gaps) and repairs < MAX_REPAIRS:
+        ungrounded = ungrounded_feedback(spec, obligations)
+        if (failures or gaps or ungrounded) and repairs < MAX_REPAIRS:
             repairs += 1
-            tracer.emit("repair", {"attempt": repairs, "reasons": [r.check_id for r in failures] + [f"coverage:{g['text']}" for g in gaps]})
+            tracer.emit("repair", {"attempt": repairs, "reasons": [r.check_id for r in failures] + [f"coverage:{g['text']}" for g in gaps]
+                                   + [f"ungrounded:{o}" for o, _ in ungrounded]})
             msg = "Validation feedback on your spec:\n"
             msg += "\n".join(f"- {r.check_id}: {r.message}" for r in failures)
+            msg += "".join(f"\n- {text}" for _, text in ungrounded)
             if gaps:
                 msg += ("\nPhrases in the request or in limit notes in force that no spec item cites (cover each with the item it implies - "
                         "e.g. experiment price/fee/durations/units, a cap, a term - or an obligation with an explicit disposition quoting it):\n"
@@ -314,6 +317,14 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
     results += ob_results
     tracer.emit("evidence_obligations", {"phase": "final", "obligations": [o.as_dict() for o in obligations]})
     return spec, media_obs, results
+
+
+def ungrounded_feedback(spec: DecisionSpec, obligations: list) -> list[tuple[str, str]]:
+    """Satisfied eligibility obligations whose observation no spec item cites: one repair chance before the pair is held."""
+    return [(o.id, f"eligibility obligation {o.id} for {o.ad_id}/{o.delivery_id} is satisfied by {o.satisfied_by}, but no spec item cites it. "
+                   "Add a source {source_type: media, source_id: <observation id>, quote: <verbatim from observation_text>} to the item "
+                   "that decides this ad's eligibility, and make that decision follow from what the observation shows.")
+            for o in obligations if o.purpose == "eligibility" and o.status == "satisfied" and not evob.grounded(spec, o)]
 
 
 def enforce_obligations(spec: DecisionSpec, ev: CaseEvidence, obligations: list, media_obs: dict) -> tuple[DecisionSpec, list]:

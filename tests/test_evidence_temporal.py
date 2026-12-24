@@ -143,3 +143,10 @@ def test_identifier_renaming_invariance(tmp_path):
     p2 = solve(compile_spec(DecisionSpec(case_id="case_900"), _ev(tmp_path / "b", t)))
     assert sorted((ren[a["ad_id"]], a["scope_id"], a["amount"]) for a in p1.allocations) == \
         sorted((a["ad_id"], a["scope_id"], a["amount"]) for a in p2.allocations)
+
+
+def test_trace_manifest_lists_peer_research_reports(ds):
+    from campaign_agent.agent import visible_ids
+    req = next(r for r in ds.requests("marketing_requests.csv") if r.case_id == "case_68")   # names peer delivery_1977
+    ids = visible_ids(ds.case_view(req))
+    assert {"outcome-report_4154", "outcome-report_4155"} <= set(ids["outcome_reports"]) and "delivery_1977" in ids["peer_deliveries"]

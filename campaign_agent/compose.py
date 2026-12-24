@@ -25,7 +25,7 @@ from campaign_agent.evidence import CaseEvidence
 from campaign_agent.llm import Message, Provider
 from campaign_agent.media import fmt_ms
 from campaign_agent.metrics import Assessment, F, compare, pair_metrics
-from campaign_agent.optimize import Plan
+from campaign_agent.optimize import Plan, relaxation_effects
 from campaign_agent.output import allocation_rows, metric_row, num_out
 from campaign_agent.spec import CompiledModel, DecisionSpec, effective_limit
 from campaign_agent.trace import Tracer, llm_event
@@ -128,6 +128,7 @@ def experiment_feasibility(spec: DecisionSpec, plan: Plan, ev: CaseEvidence) -> 
         cost = e.arms * F(e.per_arm_usd) + fees
         out |= {"per_arm_usd": F(e.per_arm_usd), "one_time_fees_usd": fees, "estimated_cost_usd": cost,
                 "fits_budget": cost <= plan.unallocated, "shortfall_usd": max(Fraction(0), cost - plan.unallocated),
+                "headroom_usd": max(Fraction(0), plan.unallocated - cost),   # what the client asks as "how much room is left above the test"
                 "per_arm_affordable_usd": max(Fraction(0), plan.unallocated - fees) / e.arms}
     if e.min_units_per_arm is not None and e.available_units_per_arm is not None:
         out["units_feasible"] = e.min_units_per_arm <= e.available_units_per_arm
@@ -153,6 +154,11 @@ def experiment_feasibility(spec: DecisionSpec, plan: Plan, ev: CaseEvidence) -> 
     return out
 
 
+def record_ids(refs) -> list[str]:
+    """Record ids a spec item cites (signed notes, quotes, reports): the real origin of values the spec carries."""
+    return list(dict.fromkeys(r.source_id for r in refs if r.source_type == "record"))
+
+
 def ev_window(ev: CaseEvidence, m) -> Optional[int]:
     """Secondary review window of a pair metric (None when it has no confirmed secondary)."""
     ws = {r["window_days"] for r in ev.secondary_reports if r["report_id"] in m.secondary_report_ids}
@@ -175,7 +181,9 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
     total = Fraction(0)
     for a in plan.allocations:
         total += a["amount"]
-        f.add("allocation_usd", a["amount"], "USD", "plan", [a["scope_id"]], ad_id=a["ad_id"], scope_id=a["scope_id"])
+        in_force = effective_limit([x for x in ev.ad_limits if x["ad_id"] == a["ad_id"] and x["scope_id"] == a["scope_id"]], ev.as_of)
+        # the amount rests on the scope and, where one is in force, the signed ad limit that bounds it
+        f.add("allocation_usd", a["amount"], "USD", "plan", [a["scope_id"]] + ([in_force["limit_id"]] if in_force else []), ad_id=a["ad_id"], scope_id=a["scope_id"])
     f.add("allocated_total_usd", total, "USD", "plan", [cid], case=cid)
     f.add("unallocated_usd", plan.unallocated, "USD", "plan", [cid], case=cid)
     for sid, sc in ev.scopes.items():
@@ -191,15 +199,16 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
             f.add("ad_limit_in_force_usd", F(l["max_spend_usd"]), "USD", "observed", [l["limit_id"]], ad_id=a, scope_id=s)
             used = sum((x["amount"] for x in plan.allocations if (x["ad_id"], x["scope_id"]) == (a, s)), Fraction(0))
             f.add("ad_limit_room_after_plan_usd", F(l["max_spend_usd"]) - used, "USD", "plan", [l["limit_id"]], ad_id=a, scope_id=s)
+    booked = {b.id: [cid] + record_ids(b.sources) for b in spec.bookings}   # price and counts come from the signed quote, not the request
     for o in plan.selected_options:
-        f.add("selected_option_price_usd", o["price"], "USD", "plan", [cid], option_id=o["option_id"])
+        f.add("selected_option_price_usd", o["price"], "USD", "plan", booked.get(o["option_id"], [cid]), option_id=o["option_id"])
         if o.get("projected_outcomes") is not None:
-            f.add("selected_option_projected_outcomes", o["projected_outcomes"], "count", "projected", [cid], option_id=o["option_id"])
+            f.add("selected_option_projected_outcomes", o["projected_outcomes"], "count", "projected", booked.get(o["option_id"], [cid]), option_id=o["option_id"])
     for g in model.gate_log:
         if "option" in g and g.get("projected_outcomes") is not None:
-            f.add("option_projected_outcomes", g["projected_outcomes"], "count", "projected", [cid], option_id=g["option"])
+            f.add("option_projected_outcomes", g["projected_outcomes"], "count", "projected", booked.get(g["option"], [cid]), option_id=g["option"])
             if g.get("projected_net") is not None:
-                f.add("option_projected_net_usd", F(g["projected_net"]), "USD", "projected", [cid], option_id=g["option"])
+                f.add("option_projected_net_usd", F(g["projected_net"]), "USD", "projected", booked.get(g["option"], [cid]), option_id=g["option"])
     # per-pair metrics (+ derived)
     for (a, s), m in model.metrics.items():
         region = ev.scopes[s]["region"]
@@ -278,7 +287,9 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
             windows = {w for x in use for w in [ev_window(ev, x["metric"])]}
             confirmed = all(m.primary_status == "confirmed" for m in (x["metric"] for x in use))
             sec_ok = all(m.secondary_status == "confirmed" for m in secs) and len(windows) == 1
-            src = ids + [r for m in secs for r in m.outcome_report_ids + m.secondary_report_ids]
+            # an outcome count rests on outcome reports, a secondary rate on secondary reports: never cite one for the other
+            src = ids + [r for m in secs for r in m.outcome_report_ids]
+            src_sec = ids + [r for m in secs for r in m.secondary_report_ids]
             spend = sum((m.spend for m in secs), Fraction(0))
             n = sum(outs) if confirmed and all(o is not None for o in outs) else None
             f.add("arm_spend_usd", spend, "USD", "observed", src, **ent)
@@ -288,19 +299,20 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
             if sec_ok:
                 num, den = sum(m.numerator for m in secs), sum(m.denominator for m in secs)
                 pct = Fraction(num * 100, den) if den else None
-                f.add("arm_secondary_rate_pct", pct, "percent", "observed", src, **ent)
-                f.add("arm_secondary_numerator", num, "count", "observed", src, **ent)
-                f.add("arm_secondary_denominator", den, "count", "observed", src, **ent)
+                f.add("arm_secondary_rate_pct", pct, "percent", "observed", src_sec, **ent)
+                f.add("arm_secondary_numerator", num, "count", "observed", src_sec, **ent)
+                f.add("arm_secondary_denominator", den, "count", "observed", src_sec, **ent)
                 if pct is not None:
-                    f.add("arm_meets_limit", compare(pct, op, lim), "bool", "derived", src + [cid], **ent)
+                    f.add("arm_meets_limit", compare(pct, op, lim), "bool", "derived", src_sec + [cid], **ent)
             if len(use) > 1:   # also keep the per-delivery breakdown (auditable pooling)
                 for x in use:
                     m = x["metric"]
                     e2 = dict(comparison_id=c["comparison_id"], arm_id=arm["arm_id"], ad_id=x["ad_id"], scope_id=x["scope_id"], delivery_id=x["delivery_id"])
-                    s2 = [x["delivery_id"]] + m.outcome_report_ids + m.secondary_report_ids
+                    s2 = [x["delivery_id"]] + m.outcome_report_ids
+                    s2_sec = [x["delivery_id"]] + m.secondary_report_ids
                     f.add("arm_delivery_spend_usd", m.spend, "USD", "observed", s2, **e2)
                     f.add("arm_delivery_qualifying_outcomes", m.outcomes, "count", "observed", s2, **e2)
-                    f.add("arm_delivery_secondary_rate_pct", m.secondary_pct, "percent", "observed", s2, **e2)
+                    f.add("arm_delivery_secondary_rate_pct", m.secondary_pct, "percent", "observed", s2_sec, **e2)
             if n is not None:
                 arm_out[arm["arm_id"]] = (n, spend)
         if len(arm_out) == 2:
@@ -334,15 +346,16 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
     # experiment
     ex = experiment_feasibility(spec, plan, ev)
     if ex:
+        src = [cid] + record_ids(spec.experiment.sources)   # price, fee, slot and review days come from the signed note
         for k, v in ex.items():
             if k in ("arms", "delivery_days", "reporting_days"):
-                f.add(f"test_{k}", v, "count", "derived", [cid], case=cid)
+                f.add(f"test_{k}", v, "count", "derived", src, case=cid)
             elif isinstance(v, (Fraction, int)) and not isinstance(v, bool):
-                f.add(f"test_{k}", v, "USD", "derived", [cid], case=cid)
+                f.add(f"test_{k}", v, "USD", "derived", src, case=cid)
             elif isinstance(v, bool):
-                f.add(f"test_{k}", v, "bool", "derived", [cid], case=cid)
+                f.add(f"test_{k}", v, "bool", "derived", src, case=cid)
             elif k.endswith("date"):
-                f.add(f"test_{k}", v, "date", "derived", [cid], case=cid)
+                f.add(f"test_{k}", v, "date", "derived", src, case=cid)
     for rc in calc_receipts:
         summ = rc.get("summary") or ""
         try:
@@ -354,6 +367,7 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
     context = {
         "question": req.question, "objective": req.objective, "success_event": req.success_event, "secondary_metric": req.secondary_metric,
         "objective_ordering": spec.objective.ordering, "plan_status": plan.status, "binding_constraints": plan.binding,
+        "relaxing_one_limit_changes_plan": relaxation_effects(model, plan) if plan.status == "optimal" else {},
         "scopes": [{k: s[k] for k in ("scope_id", "region", "audience", "eligible", "language")} for s in ev.scopes.values()],
         "ads": [{k: a[k] for k in ("ad_id", "ad_source", "brand", "cta", "ad_copy", "media_path")} for a in ev.ads.values()],
         "ad_limit_reasons": [{"limit_id": l["limit_id"], "ad_id": l["ad_id"], "scope_id": l["scope_id"], "reason": l["reason"],
@@ -434,6 +448,25 @@ def entity_mentions(fact: dict, sentence: str, ev: CaseEvidence, option_ads: Opt
 SENT = re.compile(r"[^.;!?]+[.;!?]?")
 
 
+def dedupe_proposals(comparisons: list[dict]) -> list[dict]:
+    """The same proposed test (same arms) written twice keeps the more complete entry, in the position of the first."""
+    best: dict[tuple, int] = {}
+    out: list[dict] = []
+    fill = lambda c: sum(bool(c.get(k)) for k in ("decision_rule", "varied", "held_fixed", "finding"))
+    for c in comparisons:
+        if c.get("status") != "proposed":
+            out.append(c)
+            continue
+        key = tuple(c.get("arms") or [])
+        if key in best:
+            if fill(c) > fill(out[best[key]]):
+                out[best[key]] = c
+            continue
+        best[key] = len(out)
+        out.append(c)
+    return out
+
+
 def check_fields(out: dict, facts: dict[str, dict], ev: CaseEvidence, corpus: str,
                  option_ads: Optional[dict[str, list[str]]] = None) -> dict[str, list[str]]:
     issues: dict[str, list[str]] = {}
@@ -460,6 +493,11 @@ def check_fields(out: dict, facts: dict[str, dict], ev: CaseEvidence, corpus: st
                         probs.append(f"entity_binding: {fid} ({fa['statistic']} of {fa['entity']}) used in a sentence that does not name that entity")
         if probs:
             issues[fname] = probs
+    for i, c in enumerate(out.get("comparisons", [])):
+        if c.get("status") == "proposed":
+            gaps = [k for k in ("decision_rule", "varied", "held_fixed") if not c.get(k)]
+            if gaps:
+                issues.setdefault(f"comparison[{i}].decision_rule", []).append(f"proposed test lacks {', '.join(gaps)}")
     return issues
 
 
@@ -553,6 +591,7 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
             if res.status != "ok":
                 break
             out = res.data
+            out["comparisons"] = dedupe_proposals(out.get("comparisons", []))
             issues = check_fields(out, fmap, ev, corpus, option_ads)
             inspected = sorted({o["ad_id"] for o in media_obs.values() if o.get("observation_status") == "ok"})
             for i, c in enumerate(out.get("creative_recommendations", [])):
@@ -566,7 +605,8 @@ def synthesize(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan:
                        and c.get("comparison_id") not in {r["comparison_id"] for r in ev.ab_tests}]
             if (miss := missing_deliverables(spec, out, ev)):
                 issues["deliverables"] = [f"requested deliverable missing: {m}" for m in miss]
-            tracer.emit("synthesis", {"attempt": attempt, "issues": issues, "unknown_ids": bad_ids, "unrecorded_comparisons": bad_cmp})
+            shape = {k: (len(v) if isinstance(v, (list, str)) else None) for k, v in out.items()}   # what the model actually returned
+            tracer.emit("synthesis", {"attempt": attempt, "reply_shape": shape, "issues": issues, "unknown_ids": bad_ids, "unrecorded_comparisons": bad_cmp})
             actionable = any(any(not p.startswith(("entity_binding", "source_binding")) for p in values)
                              for values in issues.values())
             if not actionable and not bad_ids and not bad_cmp:

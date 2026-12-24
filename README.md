@@ -27,8 +27,13 @@ docs/             problem statement, ADR, contracts, design history
 
 ## Status
 
-- Done: evidence layer with as-of cutoff, exact metrics, LP/MILP optimizer, obligation-checked interpretation, claim receipts, independent evaluator, four CLI providers (Claude, Codex, Copilot, Antigravity), resumable checkpointed runs. The test suite passes.
-- Open: the full 500-request run is not done. See `docs/ROADMAP.md` for the audit findings and the phased plan.
+Verified (run ledgers, evaluator reports and the test suite; details in `docs/VALIDATION_LOG.md`):
+- The test suite passes (194 tests) on Python 3.10 and 3.12.
+- On the 37 sample requests the agent's allocation and unallocated balance equal the worked answers in 37 of 37 cases (Claude `claude-sonnet-5-5`).
+- On a 30-case validation set the agent finished every case, and allocations were identical across independent runs on 28 of 30. Deterministic evaluation with the judge excluded: 17 PASS, 11 PASS_WITH_WARNINGS and 2 not assessed in the best full run, with a decision-affecting error found and fixed afterwards.
+- Measured cost per case: about 4 model calls and 5,500 output tokens.
+
+Not yet verified: the full 500-request benchmark has not been run, the independent release review is pending, and the semantic judge has covered only part of the validation runs. See `docs/ROADMAP.md`.
 
 ## Setup
 

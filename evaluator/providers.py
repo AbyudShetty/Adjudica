@@ -376,7 +376,8 @@ class CodexProvider:
             schema = root / "schema.json"
             schema.write_text(canonical(request["schema"]), encoding="utf-8")
             argv = [*self.argv, "-a", "never", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
-                    "--sandbox", "read-only", "--model", request["model"], "--output-schema", str(schema),
+                    "--sandbox", "read-only", "--disable", "hooks", "--disable", "plugins",   # user hooks inject unrelated notices into the judge
+                    "--model", request["model"], "--output-schema", str(schema),
                     "-c", f'model_reasoning_effort="{self.effort}"', "-c", "web_search=\"disabled\"",
                     "-c", "mcp_servers={}"]
             for index, image in enumerate(images):

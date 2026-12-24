@@ -1,6 +1,6 @@
 # Roadmap to a finished project
 
-Audit date: 2026-12-23. Baseline: restructure commit `f3b1d25`. Phases 1-3 implemented offline on 2026-12-23 (177 tests pass); phases 4-5 need live inference.
+Audit date: 2026-12-23. Baseline: restructure commit `f3b1d25`. The release path below supersedes the first plan; findings 1-7 are historical audit results.
 
 ## What the audit found
 
@@ -14,34 +14,26 @@ Audit date: 2026-12-23. Baseline: restructure commit `f3b1d25`. Phases 1-3 imple
 | 6 | Antigravity and Copilot runs are not checked for tool use. Only Copilot detects tool-use violations; Antigravity relies on the prompt plus `--sandbox`. | `campaign_agent/llm.py`. | Open (phase 1). |
 | 7 | Minor: unused imports (fixed), one unused local in `compose.py:96`, `scripts/analyze_run.py` opened a file without an encoding (fixed). | `ruff`. | Mostly fixed. |
 
-## Phases
+## Path to a portfolio-ready release
 
-### 1. Provider policy (done)
-- Final run uses image-capable providers only (Claude, Codex, Copilot). Keep Antigravity for text-only experiments.
-- Done: `cli.py` refuses `--provider antigravity-cli` unless `--allow-text-only` is passed, and warns when Copilot's model is `auto`.
-- Still open: Antigravity has no tool-use detection (unverified isolation); Copilot needs a pinned model before real use.
+Verified results and unverified claims are kept apart throughout: a number goes in the README only if a run ledger, an evaluator report or a test produced it, and the report names which.
 
-### 2. Triage the open failures offline (done except case_68, which needs a live re-run)
-- For case_63, case_68, case_251, case_642 and the 15 Antigravity holds, read the saved checkpoint and trace and classify each as agent bug, evaluator over-trigger, or genuinely missing evidence.
-- Every agent bug gets a regression test. Every evaluator over-trigger gets a test in `evaluator/tests/`.
-- The 15 Antigravity holds share one cause (no image input, so media-dependent eligibility stays unresolved); the provider guard in phase 1 prevents them.
-- Exit gate: each case has a written root cause.
+| Stage | What happens | Exit gate | State |
+|---|---|---|---|
+| 1. Acceptance criteria | Fixed before live work: `docs/ACCEPTANCE.md`. | Written, dated. | **Done** |
+| 2. Iterative live development | Run the validation set on Claude, evaluate deterministically and with the Codex judge, root-cause each finding (agent defect, evaluator defect, provider limitation, ambiguity), fix generally, add a test, re-run only affected cases. | Iteration gate in ACCEPTANCE.md met on a coherent run. | **In progress** (iterations 1-6 run, deterministic checks clean on the final fixes; judge coverage incomplete because the Codex window is exhausted until 11:01 PM; see `docs/VALIDATION_LOG.md`) |
+| 3. Execution plan | Measured inference per case and stage, projections for 500 cases, quota-window strategy: `docs/EXECUTION_PLAN.md`. | Measured and estimated values separated. | **Done**, update after the last iteration |
+| 4. Independent release review | Handoff document for Codex: `docs/RELEASE_REVIEW_HANDOFF.md`. Codex reviews agent, evaluator, tests and claims and writes `docs/release_review_findings.md`. | Every material finding fixed or explicitly accepted with a reason. | Handoff written; **review not started** (needs Codex quota) |
+| 5. Release-candidate freeze | Run the validation set plus the 37 sample cases on the final code; evaluator and judge; tests green in the `torch` environment. Then no code change without a new RC. | Release-candidate gate in ACCEPTANCE.md. | Not started |
+| 6. Fresh 500-case benchmark | New run id, `--limit` windows, `--resume` across quota windows; deterministic evaluation of all 500 and a stratified judge sample. **Only with the owner's explicit approval.** | Run complete; evaluator report; usage report. | Not started |
+| 7. Reproducibility verification | Re-run a sample of cases from a clean checkout and compare the deterministic parts byte for byte (allocations, metrics, plan); model prose is expected to vary. Record Python and package versions. | Deterministic parts identical. | Not started |
+| 8. Results and presentation | README results from the benchmark ledger only; architecture document; one worked example end to end; known limitations; optional LICENSE. | Every number traces to a report. | Not started |
 
-### 3. Verdict rule (done)
-- Chosen: both. The strict verdict still requires the judge; the report and console also show the deterministic verdict.
-- Still open: run the judge on the final run if quota allows.
-
-### 4. Pilot, then the full run (needs live quota)
-- Re-run the 20-case pilot on one image-capable provider with the current code, then run the evaluator on it.
-- Gate to proceed: at most 1 degraded case and 0 failed mandatory deterministic checks.
-- Run all 500 cases from a fresh run ID. Do not reuse the old checkpoints. Resume with `--resume` if interrupted.
-- Check quota for roughly 500 cases (the pilot gives tokens per case) before starting.
-
-### 5. Evaluate and finish
-- Run the evaluator on the full run, fix systematic failures, regenerate only the affected cases.
-- Add measured results (coverage, degraded rate, cost per case, evaluator outcomes) to the README.
-- Optional: a LICENSE and a short demo of one case end to end. `AGENTS.md` is done.
+## Known limitations carried forward
+- The Codex judge is itself a model: it can lack images, misread policy, or be stricter than the request. Findings are adjudicated, not counted blindly (ACCEPTANCE.md).
+- Antigravity has no tool-use check and no image input; Copilot's `auto` model can vary. Neither is used for the benchmark.
+- The release benchmark is judged on a sample, not on all 500 cases, because of judge cost (EXECUTION_PLAN.md).
 
 ## Open questions for the owner
-- Inference quota available for about 500 cases, and which provider to use.
-- Whether to run the LLM judge on the final run (it costs quota).
+- Inference quota available for about 500 cases, and whether a first `--limit 150` window is acceptable.
+- Approval to start the benchmark once the release-candidate gate is met.

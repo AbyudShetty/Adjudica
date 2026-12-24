@@ -1,0 +1,13 @@
+{
+  "purpose": "iteration-5: cases affected by the iteration-4 fixes plus regression guards",
+  "case_ids": [
+    "case_189",
+    "case_407",
+    "case_101",
+    "case_126",
+    "case_63",
+    "case_88",
+    "case_642",
+    "case_161"
+  ]
+}

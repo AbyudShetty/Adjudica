@@ -154,6 +154,9 @@ class ExclusiveGroup(_M):
     sources: list[SourceRef] = Field(min_length=1)
 
 
+SUPERSESSION_CUE = re.compile(r"supersed|replac|placeholder|retired|withdrawn|void|invalid|not (?:approved|valid)|correct(?:ed|ion)|restat", re.I)
+
+
 class EvidenceAssessment(_M):
     record_id: str
     maturity: Optional[Literal["final", "partial_window", "provisional", "incomplete_cohort"]] = None
@@ -346,6 +349,12 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
             if not others:   # rejecting the only report would turn "pending" into "unavailable"
                 res(f"fidelity.assessment.{a.record_id}", "high", False,
                     f"{a.authority} on {a.record_id} but no other visible report in its series; use maturity, not authority")
+            elif rec["reported_on"] >= max(r["reported_on"] for r in others):   # discarding the NEWEST report is how a pending value gets ignored
+                cited = " ".join([a.reason] + [r.quote or "" for r in a.sources] + [str(rec.get("measurement_definition") or "")])
+                if not SUPERSESSION_CUE.search(cited):
+                    res(f"fidelity.assessment.{a.record_id}", "high", False,
+                        f"{a.authority} on {a.record_id}, the latest report of its series, without a cited reason it was replaced, withdrawn or a placeholder. "
+                        "A pending latest report is not discarded: the pair stays pending and is deferred or gated as the request says")
     opt_ids = {b.id for b in spec.bookings}
     for b in spec.bookings:
         parts = b.parts()

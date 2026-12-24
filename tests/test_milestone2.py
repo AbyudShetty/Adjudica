@@ -6,7 +6,7 @@ import pytest
 from campaign_agent.compose import build_facts, check_fields, entity_mentions, experiment_feasibility, literal_numbers
 from campaign_agent.contracts import SourceRef
 from campaign_agent.evidence import Dataset
-from campaign_agent.interpret import enforce_obligations
+from campaign_agent.interpret import enforce_obligations, ungrounded_feedback
 from campaign_agent.llm import LLMResult, Message, ClaudeCLIProvider, RateGate, UsageSink
 from campaign_agent.obligations import EvidenceObligation, REQUEST_CUE, covers, detect, grounded
 from campaign_agent.optimize import solve
@@ -121,6 +121,7 @@ def test_experiment_feasibility_units_rate_start_and_review(tmp_path):
                           sources=[rq("$22 each arm")])
     ex = experiment_feasibility(DecisionSpec(case_id="case_900", experiment=e), plan, ev)
     assert (ex["estimated_cost_usd"], ex["delivery_days"], ex["earliest_result_date"], ex["fits_deadline"]) == (50, 1, "2026-01-31", True)
+    assert ex["headroom_usd"] == max(0, plan.unallocated - 50) and ex["shortfall_usd"] == max(0, 50 - plan.unallocated)
     late = e.model_copy(update={"earliest_start_date": "2026-01-29"})
     assert experiment_feasibility(DecisionSpec(case_id="case_900", experiment=late), plan, ev)["fits_deadline"] is False
     short = e.model_copy(update={"available_units_per_arm": 10})
@@ -165,6 +166,7 @@ def test_obligation_coverage_grounding_and_fail_closed(tmp_path):
     assert {a["ad_id"] for a in solve(compile_spec(held, ev)).allocations} == {"ad_2"}
     cited = spec.model_copy(update={"obligations": [Obligation(id="ok", summary="footage meets requirement", kind="hard_constraint",
                             sources=[SourceRef(source_type="media", source_id="media-obs:abc", quote="runner faces the camera")])]})
+    assert [i for i, _ in ungrounded_feedback(spec, [ob])] == ["evob:1"] and ungrounded_feedback(cited, [ob]) == []   # asked to repair before holding
     ok, res2 = enforce_obligations(cited, ev, [ob], media)
     assert grounded(ok, ob) and not any(o.id.startswith("unresolved:") for o in ok.obligations)
     assert not [r for r in validate_spec(ok, ev, media) if r.status == "fail"]
@@ -459,3 +461,82 @@ def test_option_ids_are_identifiers_and_options_are_named_by_their_ads(ds, sampl
     fact = {"entity": {"option_id": "dallas-ad-28"}}
     assert not entity_mentions(fact, "ad_28 projects more orders", ev)
     assert entity_mentions(fact, "ad_28 projects more orders", ev, {"dallas-ad-28": ["ad_28"]})
+
+
+def test_limit_runs_only_n_pending_cases_and_resume_finishes_the_rest(tmp_path, monkeypatch, capsys):
+    import argparse
+    import campaign_agent.cli as m
+    monkeypatch.setattr(m, "CODE", tmp_path)
+    base = dict(requests="sample", provider="none", allow_text_only=False, allow_scored=False, cases="case_01,case_02,case_03", cases_file=None,
+                resume=None, allow_identity_change=False, worker_label=None, finalize=False, concurrency=1, model=None, reasoning_effort="medium",
+                timeout=60, min_interval=0, rate_limit_backoff=1, max_rate_limit_wait=1, dev_cache=False, limit=2)
+    assert m.cmd_run(argparse.Namespace(**base)) == 1                    # incomplete: only 2 of 3 ran
+    run_id = next((tmp_path / "runs").iterdir()).name
+    assert len(list((tmp_path / "runs" / run_id / "cases").glob("*.json"))) == 2
+    manifest = json.loads((tmp_path / "runs" / run_id / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["model_config"]["environment"]["python"] and manifest["model_config"]["environment"]["numpy"]
+    assert m.cmd_run(argparse.Namespace(**(base | {"resume": run_id, "limit": None}))) == 0
+    assert len(list((tmp_path / "runs" / run_id / "cases").glob("*.json"))) == 3
+
+
+def test_test_facts_cite_the_signed_note_that_supplies_their_inputs(tmp_path):
+    ev = _ev(tmp_path, as_of="2026-01-27", question="test slot opens 2026-01-28, $22 each arm, $6 setup once, 15 per arm, 34 available, "
+                                                   "18 assigned per arm per day, two review days, result by 2026-01-31")
+    note = SourceRef(source_type="record", source_id="ad-limit_77", field="reason", quote="The agreed media floor is $22 for each arm")
+    e = ExperimentRequest(per_arm_usd="22", one_time_fees_usd="6", result_date="2026-01-31", earliest_start_date="2026-01-28",
+                          min_units_per_arm=15, available_units_per_arm=34, assignments_per_arm_per_day=18, reporting_days=2, sources=[rq("$22 each arm"), note])
+    spec = DecisionSpec(case_id="case_900", experiment=e)
+    model = compile_spec(spec, ev)
+    facts, _ = build_facts(ev, spec, model, solve(model), {}, [])
+    cost = next(r for r in facts.rows if r["statistic"] == "test_estimated_cost_usd")
+    assert cost["sources"] == ["case_900", "ad-limit_77"]
+
+
+def test_authority_cannot_discard_the_latest_pending_report_without_a_supersession_reason(tmp_path):
+    from campaign_agent.spec import EvidenceAssessment
+    t = synth.base_tables()
+    t["secondary_reports"] += [synth.secondary("secondary-report_97", "delivery_1", 2, 50, on="2026-05-05"),
+                               synth.secondary("secondary-report_98", "delivery_1", None, None, on="2026-05-06", settles="2026-05-10")]
+    ev = _ev(tmp_path, t, question="If the latest audit is pending, defer that ad. The signed review replaces the earlier snapshot.")
+
+    def failed(reason, quote):
+        a = EvidenceAssessment(record_id="secondary-report_98", authority="not_authoritative", reason=reason,
+                               sources=[SourceRef(source_type="request", source_id="case_900", field="question", quote=quote)])
+        return "fidelity.assessment.secondary-report_98" in {r.check_id for r in validate_spec(DecisionSpec(case_id="case_900", assessments=[a]), ev) if r.status == "fail"}
+    assert failed("latest audit is pending, so ignore it", "If the latest audit is pending, defer that ad.")        # the case_189 failure
+    assert not failed("the signed review replaces it", "The signed review replaces the earlier snapshot.")
+
+
+def test_proposed_tests_need_a_decision_rule_and_duplicates_collapse(ds, sample_requests):
+    from campaign_agent.compose import dedupe_proposals
+    full = {"status": "proposed", "arms": ["a", "b"], "varied": ["x"], "held_fixed": ["y"], "decision_rule": "switch only if both improve"}
+    partial = {"status": "proposed", "arms": ["a", "b"], "varied": ["x"], "held_fixed": ["y"]}
+    other = {"status": "proposed", "arms": ["a", "c"], "varied": ["x"], "held_fixed": ["y"], "decision_rule": "r"}
+    assert dedupe_proposals([partial, full]) == [full] and dedupe_proposals([full, partial]) == [full]
+    assert dedupe_proposals([partial, other]) == [partial, other]
+    ev = ds.case_view(sample_requests["case_01"])
+    issues = check_fields({"comparisons": [partial], "rationale": "", "creative_recommendations": [], "evidence_refs": []}, {}, ev, "")
+    assert issues == {"comparison[0].decision_rule": ["proposed test lacks decision_rule"]}
+
+
+def test_no_source_file_contains_control_characters():
+    """A mangled regex escape (e.g. \b written as a backspace) once hid inside a pattern and silently disabled a check."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    bad = [str(p.relative_to(root)) for pattern in ("campaign_agent/*.py", "evaluator/*.py", "tests/*.py", "evaluator/tests/*.py", "scripts/*.py", "prompts/*.md")
+           for p in root.glob(pattern) if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", p.read_text(encoding="utf-8"))]
+    assert bad == []
+
+
+def test_arm_facts_cite_outcome_reports_for_counts_and_secondary_reports_for_rates(ds, sample_requests):
+    ev = ds.case_view(sample_requests["case_01"])
+    spec = DecisionSpec(case_id="case_01")
+    model = compile_spec(spec, ev)
+    facts, _ = build_facts(ev, spec, model, solve(model), {}, [])
+    arm = [r for r in facts.rows if r["statistic"].startswith("arm_")]
+    outcome_side = [r for r in arm if r["statistic"] in ("arm_spend_usd", "arm_qualifying_outcomes", "arm_cost_per_outcome")]
+    rate_side = [r for r in arm if r["statistic"] in ("arm_secondary_rate_pct", "arm_secondary_numerator", "arm_secondary_denominator")]
+    assert outcome_side and rate_side
+    assert not any(s.startswith("secondary-report_") for r in outcome_side for s in r["sources"])
+    assert not any(s.startswith("outcome-report_") for r in rate_side for s in r["sources"])

@@ -370,12 +370,17 @@ def claim_checks(evidence, row, spec, result, events, history):
             errors.append(f"{prefix}: value, unit, scope, comparator or source mismatch; expected {expected}")
         # Check an explicit single placement in the local clause without guessing at multi-entity comparisons.
         if ad and sc and type(value) in {int, float} and isinstance(rendered, str):
-            clauses = [clause for clause in re.split(r";|\n|(?<!\d)\.(?=\s)", rendered)
-                       if numeric_rendered(value, clause)]
+            clauses = [clause for clause in split_clauses(rendered) if numeric_rendered(value, clause)]
             if len(clauses) == 1:
                 ads = set(re.findall(r"\bad_\d+\b", clauses[0]))
                 scopes_here = set(re.findall(r"\bscope_\d+\b", clauses[0]))
-                if (len(ads) == 1 and ad not in ads) or (len(scopes_here) == 1 and sc not in scopes_here):
+                # "$4.54 against $6.19 for ad_93": a placement named next to ITS OWN receipted value makes the clause a comparison
+                compared = [r["entity"] for r in receipts if r["field"] == field and r is not c and r["entity"].get("ad_id")
+                            and type(r["value"]) in {int, float} and numeric_rendered(r["value"], clauses[0])]
+                compared_ads = {e["ad_id"] for e in compared}
+                compared_scopes = {e.get("scope_id") for e in compared}
+                if (len(ads) == 1 and ad not in ads and not ads <= compared_ads) or (
+                        len(scopes_here) == 1 and sc not in scopes_here and not scopes_here <= compared_scopes):
                     errors.append(f"{prefix}: rendered clause identifies another placement")
     checks = [check("receipts.claims", errors, "Recognized receipt statistics independently recomputed and bound to evidence.")]
     if unknown:
@@ -393,6 +398,11 @@ def unresolved_output(row):
 
 
 UNSUPPORTED = object()
+
+
+def split_clauses(text):
+    # A decimal point is never followed by whitespace, so "$6.22. Next" ends a sentence after a number too.
+    return re.split(r";|\n|\.(?=\s)", text)
 
 
 def numeric_rendered(value, text):
@@ -441,6 +451,8 @@ def claim_value(s, entity, request, m, records, sources, alloc, limits, scopes, 
         matches_rows = [r for r in source_rows if r.get("stage") == "funnel" and r.get("event") == entity.get("event")
                         and r.get("delivery_id") == entity.get("delivery_id")]
         newest, _ = latest_metric(matches_rows, "count")
+        if newest is None and matches_rows:   # a placeholder/superseded report has no authority, but its recorded value is still what it says
+            newest = max(matches_rows, key=lambda r: r["reported_on"])
         return newest["count"] if newest else None, (), "count"
     if s == "pending_report_settles_on" and m:
         dates = {r["settles_on"] for r in source_rows if r.get("settles_on") and r.get("report_id") in m.sources}

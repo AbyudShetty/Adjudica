@@ -1,0 +1,64 @@
+# Validation log
+
+Live validation of the agent (Claude `claude-sonnet-5-5`) with deterministic evaluation and the Codex judge (`gpt-6.2-sol`). All values were read from run ledgers or evaluator reports. Judge findings are model opinions and are adjudicated (see `docs/ACCEPTANCE.md`).
+
+Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot plus 10 unresolved audit findings). Sample set: the 37 sample requests, which have worked answers.
+
+## Iterations
+
+| Iter. | Run | Cases | Status | Deterministic verdict (judge excluded) | Notes |
+|---|---|---:|---|---|---|
+| 1 | run-20261223T123245Z-16f01fd3 | 30 | 28 ok, 2 degraded (case_162, case_409) | 15 FAIL at first; 5 after evaluator fixes | Execution success was not correctness. 10 of the 15 failures were evaluator defects. |
+| 2 | run-20261223T125234Z-1d806825 | 10 (affected only) | 10 ok | 3 PASS, 5 PASS_WITH_WARNINGS, 2 not assessed | case_162, case_409, case_68, case_88 recovered. |
+| 3 | run-20261223T131651Z-db29546e | 30 | 30 ok | 17 PASS, 11 PASS_WITH_WARNINGS, 2 not assessed | Judge: 87 non-pass findings (iteration 1: 89). Several traced to defects below. |
+| 3s | run-20261223T132409Z-cf42405f | 37 sample | 37 ok | 31 PASS, 5 PASS_WITH_WARNINGS, 1 FAIL (case_636, headroom fact missing, fixed) | Allocation and balance match the worked answers on 37/37. |
+| 4 | run-20261223T141758Z-bdf8a3e9 | 30 | 30 ok | 12 PASS, 13 PASS_WITH_WARNINGS, 5 FAIL | Code after the iteration-3 fixes. A decision-affecting error appeared (case_189). |
+| 5 | run-20261223T143034Z-0016cc74 | 8 (affected) | 8 ok | 3 PASS, 4 PASS_WITH_WARNINGS, 1 not assessed | After the supersession guard, proposal checks and evaluator fixes. case_189, 407, 101 clean. |
+| 6 | run-20261223T143544Z-77216784 | 12 (comparison-heavy) | 12 ok | 3 PASS, 7 PASS_WITH_WARNINGS, 2 not assessed | After narrowing fact sources to the right report kind. |
+
+"Not assessed" cases 86 and 126 need the judge: delivered footage governs approval and the evaluator cannot verify optimality from records alone.
+
+## Defects found and how each was classified
+
+| Finding | Class | Fix | Test |
+|---|---|---|---|
+| Claim receipts addressed the model's list positions after dropped items compacted the output (case_642) | agent | receipts use the emitted position | `test_claim_receipts_address_emitted_positions` |
+| Booking option ids counted as numbers; option facts not matched to prose naming the ad (case_63) | agent | known ids stripped; option facts also named by their ads | `test_option_ids_are_identifiers...` |
+| Prose compared the test result date with the decision deadline (case_88) | agent | prompt rule; dates cited from facts | prompt change, verified live on case_88 |
+| Satisfied eligibility obligation not cited in the spec failed with no repair chance (case_162) | agent | one targeted repair round | `ungrounded_feedback` assertions |
+| Peer research reports missing from the trace manifest (case_68) | agent | `visible_ids` includes peer reports | `test_trace_manifest_lists_peer_research_reports` |
+| Empty synthesis reply could not be diagnosed (case_409) | agent (observability) | trace records the reply shape | covered by suite |
+| Text-only provider asked to inspect images | agent/provider | refused before any call | `test_text_only_provider_is_never_asked...` |
+| Claim sources omitted the signed note behind test prices, booking prices, and ad limits | agent | facts cite those records | `test_test_facts_cite_the_signed_note...` |
+| "What would change the plan" was unverified prose; the first sensitivity check lifted a limit's row but not its variable bound, so it wrongly said an ad limit alone changes nothing | agent | `relaxation_effects` lifts both; the model may name only limits marked true | `test_relaxing_a_limit_lifts_its_row_and_its_variable_bound_together` |
+| No headroom fact when the request asks how much room is left above the test cost (case_636) | agent | `headroom_usd` fact | `test_experiment_feasibility_...` |
+| Clause splitter merged sentences that end in a decimal | evaluator | split on `.` followed by whitespace | `test_clause_split_...` |
+| A comparison ("$4.54 against $6.19 for ad_93") flagged as a mis-bound placement | evaluator | allowed when the other placement sits beside its own receipted value | `test_comparison_clause_naming...` |
+| Relative lifts and per-delivery rates compared with the pooled arm rate | evaluator | skipped | `test_arm_rate_claims_skip...` |
+| "Test requested" pattern matched "A/B report", "completed test", "test drive", "for the next creative test" | evaluator | pattern narrowed (32 of 537 request texts) | `test_experiment_request_cue_...` |
+| Prohibitions quoting "requires" or "needs" judged unrestrictive | evaluator | words added | `test_prohibition_quote_...` |
+| "January 31 result deadline" not recognised as a deadline | evaluator | pattern added | `test_result_deadline_is_found...` |
+| Funnel count from a placeholder report expected to be absent | evaluator | recorded value is checked | `test_funnel_claim_from_a_placeholder_report...` |
+| Judge policy text said utilization-first for every divisible rollout | judge | text now says net-value and count objectives are primary-first | judge prompt |
+| Judge output contained notices from my memory plugin (cases 157 and 642) | judge | Codex judge runs with `--disable hooks --disable plugins` (saves about 2,900 input tokens per call) | `test_codex_judge_runs_without_user_hooks_or_plugins` |
+
+## Judge findings left as limitations or completeness items (not defects)
+- Visual details the judge could not verify because it was not shown the frames (4 "not assessed" creative domains).
+- Omitted qualifying-event or measurement-window details in test proposals, and similar completeness points. These are tracked; none changed an allocation.
+- Prohibitions the judge calls "categorical" where the evidence is "no positive confirmation". The system holds spend when approval cannot be verified; the judge itself agrees the hold is supported.
+
+## Iteration 4 in detail
+- Deterministic: 5 FAIL. case_189 was **decision-affecting**: the model marked the latest, still-pending audit report "not authoritative", citing a quote that actually says to defer a pending ad; the metrics engine fell back to an older confirmed snapshot and funded ad_140. Fixed by `SUPERSESSION_CUE` in `validate_spec` and rerun clean in iteration 5. The others: case_101 (evaluator did not know "outside" is restrictive), case_126 (the evaluator rejected a displayed 0.1 s timestamp that rounded 9 ms past the segment edge), case_407 (the model wrote the same proposed test twice, once without a decision rule): all fixed and rerun clean.
+- Codex judge: contamination from user hooks gone (0 messages, was 2). **Nine of 30 cases could not be judged** because the Codex usage window ran out (`rate_limit` after 3 attempts); the judge state is resumable and those cases are unjudged, not passed. Among the 21 judged cases: 48 non-pass findings.
+- Judge findings by class (iteration 4, 21 judged cases):
+  - factual and fixed: evidence entries attaching an outcome count to a secondary report or the reverse (cases 86, 93, 161, 189), now prevented by splitting fact sources; unverifiable "what would change" claims (386), fixed by sensitivity facts; case_189's decision error.
+  - completeness (tracked, not fixed): omitted qualifying-event or window details in test proposals (63, 86, 138, 168, 333, 386), stock or dealer conditions the brief mentions (158, 162, 364), delivery-level omissions in comparisons (273, 364).
+  - judge limitation or ambiguity: "categorical prohibition" where the evidence is "not confirmed" (86, 126, 157; the plan holds spend either way), and frames the judge did not see.
+
+## Repeatability (free, from checkpoints)
+Allocations were identical across independent runs on 28 of 30 cases (iteration 1 vs 3: 30/30; iteration 4 differs on case_157 and case_189). case_189 was the defect above. case_157 differs because iteration 4 held the whole budget, reading the placement requirement as needing first-order wording in the image; the iteration-1 judge had objected to funding ad_98 on a phone image alone, so this is evidence ambiguity, not an error.
+
+## Not yet verified
+- Judge on iterations 5 and 6 and on the nine unjudged iteration-4 cases: Codex usage window exhausted until 11:01 PM on 2026-12-23. Verdicts for those runs are deterministic only.
+- Independent Codex release review (`docs/RELEASE_REVIEW_HANDOFF.md`): not started.
+- A coherent release-candidate run on frozen code: not started.

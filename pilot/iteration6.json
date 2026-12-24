@@ -1,0 +1,17 @@
+{
+  "purpose": "iteration-6: comparison-heavy cases after source narrowing",
+  "case_ids": [
+    "case_86",
+    "case_93",
+    "case_161",
+    "case_189",
+    "case_251",
+    "case_409",
+    "case_457",
+    "case_642",
+    "case_126",
+    "case_138",
+    "case_168",
+    "case_407"
+  ]
+}

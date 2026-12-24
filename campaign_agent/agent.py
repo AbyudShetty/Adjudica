@@ -49,19 +49,22 @@ class CaseResult:
     provenance: dict = None
 
 
+def visible_ids(ev) -> dict:
+    """Every record the model can see, including peer research reports for deliveries the request names."""
+    return {"scopes": list(ev.scopes), "deliveries": list(ev.deliveries),
+            "outcome_reports": [r["report_id"] for r in ev.outcome_reports + ev.peer["outcome_reports"]],
+            "secondary_reports": [r["report_id"] for r in ev.secondary_reports + ev.peer["secondary_reports"]],
+            "ad_limits": [r["limit_id"] for r in ev.ad_limits], "ab_tests": sorted({r["comparison_id"] for r in ev.ab_tests}),
+            "video_segments": [r["segment_report_id"] for r in ev.video_segments], "ads": list(ev.ads),
+            "peer_deliveries": list(ev.peer["deliveries"])}
+
+
 def run_case(ds: Dataset, req: Request, provider: Optional[Provider], run_id: str, trace_dir: Optional[Path],
              work_dir: Path) -> CaseResult:
     tr = Tracer(run_id, req.case_id, trace_dir / f"{req.case_id}.jsonl" if trace_dir else None)
     ev = ds.case_view(req)
     tr.emit("case_start", {"request": req, "evidence_fingerprint": ev.fingerprint()})
-    tr.emit("evidence_compiled", {
-        "counts": ev.receipts[-1], "brief_path": ev.brief["path"] if ev.brief else None,
-        "visible_ids": {"scopes": list(ev.scopes), "deliveries": list(ev.deliveries),
-                        "outcome_reports": [r["report_id"] for r in ev.outcome_reports],
-                        "secondary_reports": [r["report_id"] for r in ev.secondary_reports],
-                        "ad_limits": [r["limit_id"] for r in ev.ad_limits], "ab_tests": sorted({r["comparison_id"] for r in ev.ab_tests}),
-                        "video_segments": [r["segment_report_id"] for r in ev.video_segments], "ads": list(ev.ads),
-                        "peer_deliveries": list(ev.peer["deliveries"])}})
+    tr.emit("evidence_compiled", {"counts": ev.receipts[-1], "brief_path": ev.brief["path"] if ev.brief else None, "visible_ids": visible_ids(ev)})
     excluded = [r for r in ev.receipts if r["kind"] in ("excluded", "rejected_reference")]
     if excluded:
         tr.emit("evidence_excluded", {"receipts": excluded})

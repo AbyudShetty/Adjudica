@@ -32,10 +32,10 @@ TEST_FEE = re.compile(
 _PAST = r"(?:completed|existing|finished|historical|past|prior|recorded)"
 EXPERIMENT = re.compile(
     r"\b(?:a/b(?! (?:report|result|readout))|follow.up test|test (?:slot|both arms)|future test|controlled (?:test|comparison)|"
-    rf"(?:a|one|next|an?|the) (?:(?!{_PAST}\b)[a-z-]+ ){{0,3}}(?:test|experiment)\b(?![- ](?:mode|drive|failure)))", re.I
+    rf"(?<!for )(?<!for the )(?:a|one|next|an?|the) (?:(?!{_PAST}\b)[a-z-]+ ){{0,3}}(?:test|experiment)\b(?![- ](?:mode|drive|failure)))", re.I
 )
 MEDIA_REQUEST = re.compile(r"timestamp|actual footage|served (?:footage|playback|window)|same master|shoe still|inspect the (?:video|image)", re.I)
-REFUSAL = re.compile(r"\b(?:no|not|never|must|only|exclude|ineligible|prohibit|closed|pause|reject|clear(?:ed|ance)|reserve|hold|without)\b", re.I)
+REFUSAL = re.compile(r"\b(?:no|not|never|must|only|requires?|required|needs?|outside|excluded?|ineligible|prohibit|closed|pause|reject|clear(?:ed|ance)|reserve|hold|without)\b", re.I)
 MONTH = "January|February|March|April|May|June|July|August|September|October|November|December"
 DATE_PATTERN = rf"(\d{{4}}-\d{{2}}-\d{{2}}|(?:{MONTH})\s+\d{{1,2}})"
 
@@ -181,7 +181,8 @@ def experiment_expectations(evidence):
     text = " ".join([q] + [r["reason"] for r in applicable_limits(evidence).values()])
     prices = {number(m[1]) for m in TEST_PRICE.finditer(text)}
     fees = {number(next(v for v in m.groups() if v is not None)) for m in TEST_FEE.finditer(text)}
-    date_ref = re.search(r"(?:review (?:is )?on|report by|(?:result|readout)(?:s)? by|settle by|ready by)\s+" + DATE_PATTERN, q, re.I)
+    date_ref = (re.search(r"(?:review (?:is )?on|report by|(?:result|readout)(?:s)? by|settle by|ready by)\s+" + DATE_PATTERN, q, re.I)
+                or re.search(DATE_PATTERN + r"\s+(?:result|readout|report)\s+deadline", q, re.I))
     anchor = date.fromisoformat(evidence.request["as_of"])
     deadline = date_value(date_ref[1], anchor) if date_ref else None
     start = re.search(r"(?:test slot is|clearance for the new overlay begins|earliest start is)\s+" + DATE_PATTERN, text, re.I)
@@ -286,7 +287,8 @@ def audit_comparisons(evidence, row, spec):
                     if (evidence.request["objective"] == "cost_per_outcome" and metric.primary is not None
                             and not rounded_claim(amount, metric.primary)):
                         problems.append(f"{cid} claim {amount} USD per outcome does not match {name}")
-                if metric.rate is not None and not re.search(r"limit|threshold|ceiling|below|above", clause, re.I):
+                # a lift/difference is relative, and a delivery-level rate is not the arm's pooled rate
+                if metric.rate is not None and not re.search(r"limit|threshold|ceiling|below|above|\blift\b|difference|delivery_\d+|per delivery", clause, re.I):
                     for amount in PERCENT.findall(clause):
                         if not rounded_claim(amount, metric.rate):
                             problems.append(f"{cid} rate {amount}% does not match {name}")
@@ -327,7 +329,7 @@ def audit_creative(evidence, row, requirements):
             delivery_ids = {r["delivery_id"] for r in evidence.records[ref]}
             segments = [s for s in evidence.tables["video_segments"] if s["delivery_id"] in delivery_ids
                         and (s["segment_report_id"] == ref or s["segment_report_id"] in cited)]
-            slack = 999 if not re.search(r":\d{2}\.\d", snippet) else 0
+            slack = 999 if not re.search(r":\d{2}\.\d", snippet) else 50   # a displayed 0.1 s window is rounded by up to 50 ms
             if any(not any(s["segment_start_ms"] - slack <= t <= s["segment_end_ms"] + slack
                            for s in segments) for t in times):
                 problems.append(f"creative timestamp lies outside cited segments for {ref}")

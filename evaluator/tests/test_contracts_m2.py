@@ -106,3 +106,61 @@ def test_media_rejects_wrong_delivery_and_unknown_frame(example):
     result = media_receipts(dataset, example, sample_row(), {}, {"media_observations": [obs]}, events)
     assert result.status == "fail"
     assert "delivery does not belong" in result.message and "unrecorded frame" in result.message
+
+
+def test_clause_split_separates_sentences_that_end_in_a_number():
+    from evaluator.receipts import split_clauses
+    text = "ad_21 costs $4.67 and ad_23 costs $6.22. ad_23 in scope_295 is not funded; its rate is 10.17%."
+    parts = split_clauses(text)
+    assert parts[0] == "ad_21 costs $4.67 and ad_23 costs $6.22" and "scope_295" in parts[1]
+    assert "$4.67" in parts[0]   # the decimal point inside a number is not a boundary
+
+
+def test_comparison_clause_naming_the_other_placement_is_not_a_misbinding(example):
+    row = sample_row()
+    ent = lambda ad, sc: {"ad_id": ad, "scope_id": sc}
+    claims = [{"field": "rationale", "fact_id": "F1", "entity": ent("ad_13", "scope_29"), "value": 110, "statistic": "allocation_usd",
+               "unit": "USD", "basis": "plan", "sources": ["case_01"]},
+              {"field": "rationale", "fact_id": "F2", "entity": ent("ad_12", "scope_110"), "value": 55, "statistic": "allocation_usd",
+               "unit": "USD", "basis": "plan", "sources": ["case_01"]}]
+    events, result = {"claims": [{"receipts": claims}]}, {"claims": claims}
+    hist = measurements(example, example.placements)
+    row["rationale"] = "It gets $110, against $55 for ad_12 in scope_110."          # comparison: both values receipted
+    first = claim_checks(example, row, {}, result, events, hist)[0]
+    assert first.status == "pass", first.message
+    row["rationale"] = "The plan gives ad_12 in scope_110 $110."                    # the funded value attached to the wrong ad
+    assert claim_checks(example, row, {}, result, events, hist)[0].status == "fail"
+
+
+def test_funnel_claim_from_a_placeholder_report_is_checked_against_its_recorded_value(example):
+    delivery = example.tables["deliveries"][0]
+    report = {"report_id": "outcome-report_999", "delivery_id": delivery["delivery_id"], "event": "dashboard_display_count", "stage": "funnel",
+              "count": 0, "reported_on": "2026-01-01", "settles_on": None,
+              "measurement_definition": "Dashboard placeholder. The signed qualifying outcome report controls the decision."}
+    example.tables["outcome_reports"].append(report)
+    row = sample_row()
+    row["rationale"] = "The dashboard display count is 0."
+    claim = {"field": "rationale", "fact_id": "F1", "statistic": "funnel_count", "value": 0, "unit": "count", "basis": "observed",
+             "entity": {"event": "dashboard_display_count", "stage": "funnel", "ad_id": delivery["ad_id"], "scope_id": delivery["scope_id"],
+                        "delivery_id": delivery["delivery_id"]},
+             "sources": ["outcome-report_999"]}
+    events, result = {"claims": [{"receipts": [claim]}]}, {"claims": [claim]}
+    hist = measurements(example, example.placements)
+    first = claim_checks(example, row, {}, result, events, hist)[0]
+    assert first.status == "pass", first.message
+    claim["value"] = 7
+    row["rationale"] = "The dashboard display count is 7."
+    assert claim_checks(example, row, {}, result, events, hist)[0].status == "fail"
+
+
+def test_codex_judge_runs_without_user_hooks_or_plugins(monkeypatch, tmp_path):
+    from evaluator import providers
+    seen = {}
+    monkeypatch.setattr(providers, "invoke", lambda argv, prompt, root, timeout: seen.update(argv=argv) or (_ for _ in ()).throw(RuntimeError("stop")))
+    exe = tmp_path / "codex.exe"
+    exe.write_bytes(b"")
+    request = {"schema": {"type": "object"}, "model": "m", "instruction": "i", "body": {}}
+    with pytest.raises(RuntimeError):
+        providers.CodexProvider([str(exe)]).infer(request, [], 5)
+    argv = seen["argv"]
+    assert argv[argv.index("--disable") + 1] == "hooks" and "plugins" in argv and "read-only" in argv

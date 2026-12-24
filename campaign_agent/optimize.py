@@ -7,6 +7,8 @@ MILP. Every released plan is re-verified exactly with Fractions in the submitted
 """
 from __future__ import annotations
 
+import dataclasses
+
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Optional
@@ -217,3 +219,28 @@ def solve(model: CompiledModel) -> Plan:
     plan_status = "held" if model.hold_all else status
     return Plan(allocs, model.budget - total, stages, [c["check"] for c in checks if c.get("binding")], checks,
                 plan_status, solver, model.assumptions, selected_options)
+
+
+def relaxation_effects(model: CompiledModel, plan: Plan) -> dict[str, bool]:
+    """For each binding limit (budget, cap, ad limit): does relaxing THAT ONE alone change the allocation?
+    Ground truth for "the plan would change if ..." statements: with two limits binding together, lifting one alone changes nothing.
+    A limit is held twice in the model (a row and the variable bound derived from it); both are lifted together."""
+    key = lambda p: sorted((a["ad_id"], a["scope_id"], str(a["amount"])) for a in p.allocations)
+    base, out = key(plan), {}
+    big = lambda x: x + max(Fraction(1000), 10 * abs(x))
+    covered = set()
+    for rid in plan.binding:
+        row = next((r for r in model.rows if r.row_id == rid and r.op == "<="), None)
+        if row is None:
+            continue
+        rows = [dataclasses.replace(r, rhs=big(r.rhs)) if r is row else r for r in model.rows]
+        cands = [dataclasses.replace(c, ub_usd=big(c.ub_usd)) if c.var_id in row.coeffs and c.ub_usd == row.rhs else c for c in model.candidates]
+        out[rid] = key(solve(dataclasses.replace(model, rows=rows, candidates=cands))) != base
+        if len(row.coeffs) == 1:
+            covered |= set(row.coeffs)
+    spent = {(a["ad_id"], a["scope_id"]): a["amount"] for a in plan.allocations}
+    for c in model.candidates:
+        if c.kind == "divisible" and c.ub_usd is not None and c.var_id not in covered and spent.get((c.ad_id, c.scope_id)) == c.ub_usd:
+            cands = [dataclasses.replace(x, ub_usd=big(x.ub_usd)) if x.var_id == c.var_id else x for x in model.candidates]
+            out[f"adlimit:{c.ad_id}|{c.scope_id}"] = key(solve(dataclasses.replace(model, candidates=cands))) != base
+    return out

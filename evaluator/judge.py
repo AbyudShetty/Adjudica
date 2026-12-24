@@ -85,7 +85,8 @@ The structured case metric reports a null secondary numerator and denominator wh
 pending, even when the underlying pending report lists a reviewed cohort size. Evaluate
 the report and output against their distinct roles. Ordinary divisible cost-per-outcome
 rollout uses utilization-first under the accepted policy unless the request instructs
-otherwise. Structured request and database limits already apply to the solve and need
+otherwise. Net-value and confirmed-outcome-count objectives are primary-first under the
+same policy: the stated criterion is optimized first, so primary-first is correct for them. Structured request and database limits already apply to the solve and need
 not be restated in the DecisionSpec. Require only material deliverables supported by
 the task, the request, or a controlling note. Do not require a recital of every raw report
 or a booking deadline merely because the value is present.

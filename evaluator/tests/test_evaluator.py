@@ -362,7 +362,8 @@ def test_trace_tampering_hash_and_order(tmp_path, example, schemas):
 def test_experiment_request_cue_ignores_completed_tests_and_test_drives():
     from evaluator.semantics import EXPERIMENT
     for text in ("Review the A/B report for retained orders.", "Explain the completed test.", "Count one attended test drive.",
-                 "caps the first exercise test failure rate at 12%?", "what did the historical test isolate?"):
+                 "caps the first exercise test failure rate at 12%?", "what did the historical test isolate?",
+                 "Can we set an engagement target for the next creative test? Which spend makes sense?"):
         assert not EXPERIMENT.search(text), text
     for text in ("Propose one follow-up A/B test.", "Design a test for the next pickup flight.", "Assess a separate test slot."):
         assert EXPERIMENT.search(text), text
@@ -374,3 +375,45 @@ def test_deterministic_verdict_excludes_the_unrun_judge():
     assert verdict(checks) == "FAIL" and deterministic_verdict(checks) == "PASS"
     checks.append(Check("receipts.claims", "fail", "bad"))
     assert deterministic_verdict(checks) == "FAIL"
+
+
+def test_arm_rate_claims_skip_relative_lifts_and_delivery_level_rates(example):
+    output = sample_row()
+    output["comparisons_json"] = [{"status": "analyzed", "comparison_id": "ab-test_01", "arms": ["arm_01", "arm_02"],
+                                   "finding": "", "varied": ["timing"], "held_fixed": ["region"]}]
+    def problems(finding):
+        output["comparisons_json"][0]["finding"] = finding
+        return audit_comparisons(example, output, {}).message
+    assert "does not match arm_01" in problems("arm_01 had an uninstall rate of 30%.")            # a wrong rate is still caught
+    assert "does not match arm_01" in problems("At equal spend arm_01 had 13 more outcomes at 36%.")   # one arm in the clause: still checked
+    assert "does not match" not in problems("At equal spend arm_01 had 13 more outcomes, a lift of 36.11%.")
+    assert "does not match" not in problems("Within arm_01, delivery_03 had a rate of 3.3%.")
+
+
+def test_prohibition_quote_with_requirement_wording_counts_as_restrictive():
+    from evaluator.semantics import REFUSAL
+    for quote in ("Placement approval requires the shipped creative to use Country Home creative.",
+                  "The consideration page needs the caption to ask how the trim fits a route."):
+        assert REFUSAL.search(quote), quote
+    assert REFUSAL.search("Two served drinks or any matcha hero are outside the placement.")
+    assert not REFUSAL.search("Take a closer look at the Cozy Cottage playset")
+
+
+def test_result_deadline_is_found_when_the_date_precedes_the_words(example):
+    from evaluator.semantics import experiment_expectations
+    example.request["question"] = "Tell us whether the balance can buy the test, and give the decision if the January 31 result deadline cannot be met."
+    assert experiment_expectations(example)[2].isoformat() == "2026-01-31"
+
+
+def test_displayed_tenth_of_a_second_window_may_round_past_the_segment_edge(example):
+    seg = example.tables["video_segments"][0]
+    shown = lambda ms: f"{int(ms // 60000):02d}:{(ms % 60000) / 1000:04.1f}"
+    end = seg["segment_end_ms"]
+    rounded_up = ((end + 49) // 100 + (1 if (end % 100) >= 50 else 0)) * 100   # nearest tenth, as the agent prints it
+    output = sample_row()
+    ad = next(d["ad_id"] for d in example.tables["deliveries"] if d["delivery_id"] == seg["delivery_id"])
+    output["creative_recommendations_json"] = [{"ad_variant_id": ad, "element": "Video", "proposed_change": "Keep the scene.",
+                                                "source_id": seg["segment_report_id"], "reference": f"{shown(seg['segment_start_ms'])}–{shown(rounded_up)}"}]
+    assert "outside cited segments" not in audit_creative(example, output, discover(example)).message
+    output["creative_recommendations_json"][0]["reference"] = f"{shown(seg['segment_start_ms'])}–{shown(end + 500)}"
+    assert "outside cited segments" in audit_creative(example, output, discover(example)).message

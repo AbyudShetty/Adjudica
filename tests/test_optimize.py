@@ -4,7 +4,7 @@ import random
 from fractions import Fraction as Fr
 
 from campaign_agent.metrics import calc_reservation
-from campaign_agent.optimize import solve, verify
+from campaign_agent.optimize import relaxation_effects, solve, verify
 from campaign_agent.spec import Candidate, CompiledModel, LinearRow
 
 
@@ -140,3 +140,26 @@ def test_lp_matches_bruteforce_on_cent_grid():
                    if all(r["ok"] for r in verify(m, {x.var_id: v for x, v in zip(c, pick)})))
         p = solve(m)
         assert sum(x.outcomes_per_usd * alloc(p).get(x.var_id, 0) for x in c) == best
+
+
+def test_relaxation_effects_say_which_single_limit_would_change_the_plan():
+    def bare(cands, extra, budget):   # candidate bounds only (as the real compiler emits ad limits), no duplicate ub rows
+        rows = [LinearRow("budget", {c.var_id: Fr(1) for c in cands}, "<=", Fr(budget), "budget")] + extra
+        return CompiledModel("case_t", "max_confirmed_outcomes", "utilization_first", Fr(budget), cands, rows, [], [], [], {})
+    m = bare([div("A", 6, 80), div("B", 5, 80)], [LinearRow("scopecap:s", {"x:A": Fr(1), "x:B": Fr(1)}, "<=", Fr(100), "s")], 100)
+    effects = relaxation_effects(m, solve(m))                              # budget and scope cap both bind at 100; A sits at its limit of 80
+    assert effects["budget"] is False and effects["scopecap:s"] is False   # lifting one of two coincident limits changes nothing
+    assert effects["adlimit:A|s"] is True                                  # A's own limit, alone, would let it take B's dollars
+    m2 = bare([div("A", 6, 150)], [], 100)                                 # only the budget binds
+    assert relaxation_effects(m2, solve(m2)) == {"budget": True}
+    m3 = bare([div("A", 6, 50), div("B", 5, 80)], [], 100)                 # A's limit binds and the budget has room only because B is cheaper
+    assert relaxation_effects(m3, solve(m3))["adlimit:A|s"] is True
+
+
+def test_relaxing_a_limit_lifts_its_row_and_its_variable_bound_together():
+    c = [div("A", 6, 80), div("B", 5, 80)]
+    rows = [LinearRow("scopecap:s", {"x:A": Fr(1), "x:B": Fr(1)}, "<=", Fr(100), "s")]
+    m = model(c, rows, 100)                        # `model` holds A's limit as BOTH a row ("ub:x:A") and a bound, like the real compiler
+    effects = relaxation_effects(m, solve(m))
+    assert effects["ub:x:A"] is True               # lifting only one of the two copies used to read as "no change"
+    assert effects["budget"] is False and effects["scopecap:s"] is False

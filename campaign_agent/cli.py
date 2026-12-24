@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 CODE = Path(__file__).resolve().parents[1]   # repository root
@@ -49,6 +51,17 @@ def make_provider(args, run_dir: Path, run_id: str):
     if args.provider == "antigravity-cli":
         return AntigravityCLIProvider(model, **kw)
     return ClaudeCLIProvider(model, **kw)
+
+
+def environment() -> dict:
+    """Interpreter and package versions recorded in every manifest (reproducibility, not part of resume identity)."""
+    out = {"python": platform.python_version(), "platform": platform.platform()}
+    for pkg in ("numpy", "scipy", "pydantic", "opencv-python-headless", "jsonschema"):
+        try:
+            out[pkg] = version(pkg)
+        except PackageNotFoundError:
+            out[pkg] = None
+    return out
 
 
 def run_identity(args, reqs_file: str) -> dict:
@@ -95,7 +108,7 @@ def cmd_run(args) -> int:
         prompts = {p.name: sha256_file(p) for p in sorted((CODE / "prompts").glob("*.md"))}
         man = RunManifest(run_id=run_id, created_at=utc_now(), input_fingerprints=inputs, prompt_fingerprints=prompts,
                           model_config={"provider": args.provider, "model": args.model or DEFAULT_MODEL.get(args.provider), "concurrency": args.concurrency,
-                        "identity": ident},
+                        "identity": ident, "environment": environment()},
                           requests_file=FILES[args.requests], case_ids=[r.case_id for r in reqs])
         (run_dir / "manifest.json").write_text(man.model_dump_json(by_alias=True, indent=2), encoding="utf-8")
     provider = None if args.finalize else make_provider(args, run_dir, run_id)
@@ -107,6 +120,8 @@ def cmd_run(args) -> int:
             p.replace(p.with_suffix(".corrupt"))
         if not p.exists():
             todo.append(r)
+    if args.limit is not None:   # spend control: do at most N pending cases now, resume the rest in a later quota window
+        todo = todo[:args.limit]
     print(f"{run_id}: {len(reqs)} cases, {len(todo)} to run", flush=True)
     if args.finalize and todo:
         print(f"cannot finalize: {len(todo)} cases still need checkpoints", file=sys.stderr)
@@ -203,6 +218,7 @@ def main() -> int:
     r.add_argument("--min-interval", type=float, default=2.0, help="seconds between model call starts (shared across workers)")
     r.add_argument("--rate-limit-backoff", type=float, default=60.0, help="initial global cooldown after a 429 (doubles per retry)")
     r.add_argument("--max-rate-limit-wait", type=float, default=3600.0, help="total seconds a call may wait out rate limits before the run stops")
+    r.add_argument("--limit", type=int, default=None, help="run at most N pending cases, then stop (resume later with --resume)")
     r.add_argument("--resume")
     r.add_argument("--worker-label", choices=["reserve", "recovery", "repairs"], help="Keep a concurrent worker's authentic usage ledger separate")
     r.add_argument("--finalize", action="store_true", help="Assemble the full CSV from existing verified checkpoints without inference")
