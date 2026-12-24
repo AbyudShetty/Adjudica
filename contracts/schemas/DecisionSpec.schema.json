@@ -409,6 +409,30 @@
           "title": "Exclude From Pooling",
           "type": "boolean"
         },
+        "known_numerator": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Known Numerator"
+        },
+        "max_additional": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Additional"
+        },
         "reason": {
           "title": "Reason",
           "type": "string"

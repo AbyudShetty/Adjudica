@@ -15,6 +15,9 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 | 4 | run-20261223T141758Z-bdf8a3e9 | 30 | 30 ok | 12 PASS, 13 PASS_WITH_WARNINGS, 5 FAIL | Code after the iteration-3 fixes. A decision-affecting error appeared (case_189). |
 | 5 | run-20261223T143034Z-0016cc74 | 8 (affected) | 8 ok | 3 PASS, 4 PASS_WITH_WARNINGS, 1 not assessed | After the supersession guard, proposal checks and evaluator fixes. case_189, 407, 101 clean. |
 | 6 | run-20261223T143544Z-77216784 | 12 (comparison-heavy) | 12 ok | 3 PASS, 7 PASS_WITH_WARNINGS, 2 not assessed | After narrowing fact sources to the right report kind. |
+| 7 | run-20261224T121043Z-d7bba575 | 4 (642, 643, 189, 386) | 4 ok | 2 PASS, 2 PASS_WITH_WARNINGS | After the bounded-cohort fix: case_642 now funds ad_191, case_643 (known 1 + at most 2 = 3%) correctly holds. |
+| 8 | run-20261224T121515Z-c6de7d9f | 4 (642, 643, 88, 409) | 4 ok | 4 PASS_WITH_WARNINGS | After the settlement-date source fix. |
+| 9 | run-20261224T121707Z-5457bc92 | 40 unseen (stride-sampled, pilot/iteration9.json) | 40 ok | 30 PASS, 9 PASS_WITH_WARNINGS, 1 FAIL (case_520: "its" after a sentence naming two ads; prompt rule added, no evaluator change) | First look at cases outside every earlier set; no decision error found by the deterministic evaluator. Not judged yet. |
 
 "Not assessed" cases 86 and 126 need the judge: delivered footage governs approval and the evaluator cannot verify optimality from records alone.
 
@@ -39,6 +42,10 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 | Prohibitions quoting "requires" or "needs" judged unrestrictive | evaluator | words added | `test_prohibition_quote_...` |
 | "January 31 result deadline" not recognised as a deadline | evaluator | pattern added | `test_result_deadline_is_found...` |
 | Funnel count from a placeholder report expected to be absent | evaluator | recorded value is checked | `test_funnel_claim_from_a_placeholder_report...` |
+| A request gave a partly adjudicated cohort with a stated worst case ("98 adjudicated, 0 misroutes, 2 unresolved each add at most one, denominator 100; require the worst case at or below 2%") and the engine held the cheaper arm because its report is pending (cases 642 and 643 share the template). Found by the judge in iteration 4; the same wrong plan appeared in 5 independent runs, so it was systematic, not variance | agent | `EvidenceAssessment.known_numerator` + `max_additional` (validated against the cited text and the cohort size); `PairMetric.bound` / `clears_secondary`: the adverse end must meet the limit, the report stays pending and `meets_limit` stays null; new `bound_*` facts; the evaluator derives the same bound independently (`bound_clears`) | `test_a_worst_case_that_meets_the_limit_clears...`, `..._breaches_the_limit_keeps_the_pair_held`, `..._must_be_stated_in_the_cited_text...`, `test_evaluator_applies_the_same_bound_independently` |
+| Evidence entry attached the October 26 settlement date of a pending audit to the outcome report (case_643) | agent | `pending_report_settles_on` cites only the report that settles on that date | `test_settlement_date_fact_cites_only_the_report_that_settles` |
+| Judge called $4.02 a rounding error for 112.70/28 = 4.025 | judge | policy text states the documented half-even convention (sample 82/16 -> 5.12); no code change | judge prompt |
+| `contracts/schemas/UsageRecord.schema.json` was stale (missing `reasoning_tokens`), found when regenerating schemas for the new spec fields | agent (tooling) | regenerated with `python -m campaign_agent.contracts` | schema check in the evaluator (`trace.integrity`) |
 | Judge policy text said utilization-first for every divisible rollout | judge | text now says net-value and count objectives are primary-first | judge prompt |
 | Judge output contained notices from my memory plugin (cases 157 and 642) | judge | Codex judge runs with `--disable hooks --disable plugins` (saves about 2,900 input tokens per call) | `test_codex_judge_runs_without_user_hooks_or_plugins` |
 
@@ -59,6 +66,6 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 Allocations were identical across independent runs on 28 of 30 cases (iteration 1 vs 3: 30/30; iteration 4 differs on case_157 and case_189). case_189 was the defect above. case_157 differs because iteration 4 held the whole budget, reading the placement requirement as needing first-order wording in the image; the iteration-1 judge had objected to funding ad_98 on a phone image alone, so this is evidence ambiguity, not an error.
 
 ## Not yet verified
-- Judge on iterations 5 and 6 and on the nine unjudged iteration-4 cases: Codex usage window exhausted until 11:01 PM on 2026-12-23. Verdicts for those runs are deterministic only.
+- Judge now covers iterations 1-7 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.
 - Independent Codex release review (`docs/RELEASE_REVIEW_HANDOFF.md`): not started.
 - A coherent release-candidate run on frozen code: not started.

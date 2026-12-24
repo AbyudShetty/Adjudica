@@ -58,6 +58,8 @@ class Assessment:
     maturity: Optional[str] = None           # final | partial_window | provisional | incomplete_cohort
     authority: Optional[str] = None          # controlling | superseded | not_authoritative
     exclude_from_pooling: bool = False
+    known_numerator: Optional[int] = None    # pending cohort: count already adjudicated
+    max_additional: Optional[int] = None     # pending cohort: most the unresolved members can still add
 
 
 def select_report(series: list[dict], assessments: dict[str, Assessment]) -> Optional[dict]:
@@ -97,6 +99,12 @@ class PairMetric:
     pending_settles_on: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     selection: list[dict] = field(default_factory=list)   # report-series receipts: selected / rejected + reason
+    bound: Optional[dict] = None             # {known, max_add, den, best_pct, worst_pct}: stated bounds of a partly adjudicated cohort
+    bound_clears: Optional[bool] = None      # the adverse end of the bound meets the request's limit (the report stays pending)
+
+    @property
+    def clears_secondary(self) -> bool:
+        return self.meets_limit is True or self.bound_clears is True
 
     @property
     def key(self) -> tuple[str, str]:
@@ -117,6 +125,8 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
     spend, n, num, den = Fraction(0), 0, 0, 0
     p_status, s_status, out_ids, sec_ids, settles, windows = [], [], [], [], [], set()
     selection: list[dict] = []
+    spans: list[tuple[int, int, int, int]] = []   # per delivery: (lowest, highest) final numerator, denominator, window
+    bounded, unbounded = False, False
     for d in dels:
         if d not in used:
             selection.append({"delivery_id": d["delivery_id"], "series": None, "selected": None, "rejected": [],
@@ -143,6 +153,15 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
         if s is not None and s["numerator"] is not None and not s["denominator"]:
             ss = "unavailable"  # zero denominator
             notes.append(f"zero_denominator:{s['report_id']}")
+        b = assessments.get(s["report_id"]) if s else None
+        if ss == "confirmed":
+            spans.append((s["numerator"], s["numerator"], s["denominator"], s["window_days"]))
+        elif (s is not None and s["numerator"] is None and s["denominator"] and b
+              and b.known_numerator is not None and b.max_additional is not None):
+            spans.append((b.known_numerator, b.known_numerator + b.max_additional, s["denominator"], s["window_days"]))
+            bounded = True
+        else:
+            unbounded = True
         p_status.append(ps); s_status.append(ss)
         for rep, ids in ((o, out_ids), (s, sec_ids)):
             if rep:
@@ -170,9 +189,16 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
             ps = "unavailable"; notes.append("primary_undefined")
     sv = Fraction(num * 100, den) if ss in ("confirmed", "partial_window") and den else None
     meets = compare(sv, req.secondary_operator, F(req.secondary_limit_pct)) if ss == "confirmed" and sv is not None else None
+    bound = bound_clears = None
+    if bounded and not unbounded and len({w for *_, w in spans}) == 1:
+        lo, hi, bden = (sum(x[i] for x in spans) for i in (0, 1, 2))
+        lim, op = F(req.secondary_limit_pct), req.secondary_operator
+        low, high = Fraction(lo * 100, bden), Fraction(hi * 100, bden)
+        bound = {"known": lo, "max_add": hi - lo, "den": bden, "low_pct": low, "high_pct": high}
+        bound_clears = compare(high if op == "<=" else low, op, lim)   # the adverse end must clear the limit
     return PairMetric(ad_id, scope_id, [d["delivery_id"] for d in used], spend, outcomes, ps, pv,
                       num if sv is not None else None, den if sv is not None else None, ss, sv, meets,
-                      out_ids, sec_ids, sorted(set(settles)), notes, selection)
+                      out_ids, sec_ids, sorted(set(settles)), notes, selection, bound, bound_clears)
 
 
 def delivered_pairs(ev: CaseEvidence, eligible_only: bool = True) -> list[tuple[str, str]]:

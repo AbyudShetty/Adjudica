@@ -81,7 +81,7 @@ positive observations and cannot establish absence across an unobserved window. 
 image metadata and non-visual segment counters as insufficient to verify visual content.
 An available count or rate can be confirmed with null settles_on. Use reported_on and
 the recorded status and measurement definitions, and distinguish a missing value from zero.
-The structured case metric reports a null secondary numerator and denominator while
+Displayed values are rounded half-even to two decimals by the documented convention (4.025 is shown as 4.02, 5.125 as 5.12); that is not a numeric error. A pending cohort may carry stated bounds (a known count plus at most N more with a fixed denominator); a worst case that meets the limit clears the gate while the report stays pending. The structured case metric reports a null secondary numerator and denominator while
 pending, even when the underlying pending report lists a reviewed cohort size. Evaluate
 the report and output against their distinct roles. Ordinary divisible cost-per-outcome
 rollout uses utilization-first under the accepted policy unless the request instructs

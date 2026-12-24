@@ -21,6 +21,7 @@ class Measurement:
     denominator: int | None
     secondary_status: str
     sources: tuple
+    bound_clears: bool | None = None   # a pending cohort whose stated worst case meets the limit
 
     @property
     def rate(self):
@@ -110,8 +111,31 @@ def measurements(evidence, groups, spec=None):
             outcome_status = "unavailable"
         refs = tuple(r["report_id"] for r, _ in out + sec if r)
         results[key] = Measurement(spend, outcomes, primary, outcome_status, numerator,
-                                   denominator, sec_status, refs)
+                                   denominator, sec_status, refs, bound_clears(request, spec, sec))
     return results
+
+
+def bound_clears(request, spec, sec):
+    """True/False when every secondary report is final or a pending cohort with spec-stated counts (known + at most
+    max_additional more, fixed denominator) and the adverse end meets the limit; None when no such bound is used."""
+    stated = {a["record_id"]: a for a in (spec or {}).get("assessments", [])
+              if a.get("known_numerator") is not None and a.get("max_additional") is not None}
+    low = high = den = 0
+    used = False
+    for row, status in sec:
+        if status == "confirmed":
+            low += row["numerator"]; high += row["numerator"]; den += row["denominator"]
+        elif (status == "pending" and row["denominator"] and row["numerator"] is None and row["report_id"] in stated
+              and stated[row["report_id"]]["known_numerator"] + stated[row["report_id"]]["max_additional"] <= row["denominator"]):
+            a = stated[row["report_id"]]
+            low += a["known_numerator"]; high += a["known_numerator"] + a["max_additional"]; den += row["denominator"]
+            used = True
+        else:
+            return None
+    if not used or not den:
+        return None
+    adverse = high if request["secondary_operator"] == "<=" else low
+    return matches(request["secondary_operator"], Fraction(100 * adverse, den), number(request["secondary_limit_pct"]))
 
 
 def combined_status(series):
@@ -314,7 +338,7 @@ def build_problem(evidence, history, spec, independent, raw_shared_cap=None):
         replace = any(r.get("replaces_request_default") for r in active)
         if independent.aggregate and not replace:
             limitations.append("aggregate approval could not be reconstructed independently")
-        if not replace and (
+        if not replace and not measurement.bound_clears and (
             measurement.secondary_status != "confirmed" or not matches(operator, measurement.rate, threshold)
         ):
             continue

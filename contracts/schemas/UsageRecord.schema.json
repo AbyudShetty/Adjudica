@@ -204,6 +204,18 @@
       ],
       "default": null,
       "title": "Cache Origin"
+    },
+    "reasoning_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reasoning Tokens"
     }
   },
   "required": [

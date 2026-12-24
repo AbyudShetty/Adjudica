@@ -162,6 +162,11 @@ class EvidenceAssessment(_M):
     maturity: Optional[Literal["final", "partial_window", "provisional", "incomplete_cohort"]] = None
     authority: Optional[Literal["controlling", "superseded", "not_authoritative"]] = None
     exclude_from_pooling: bool = False
+    # A pending secondary report whose cohort is partly adjudicated: the source states how many of the fixed
+    # cohort already count and how many are unresolved (each adds at most one). Gives a worst-case bound only;
+    # the report itself stays pending.
+    known_numerator: Optional[int] = None
+    max_additional: Optional[int] = None
     reason: str
     sources: list[SourceRef] = Field(min_length=1)
 
@@ -355,6 +360,21 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
                     res(f"fidelity.assessment.{a.record_id}", "high", False,
                         f"{a.authority} on {a.record_id}, the latest report of its series, without a cited reason it was replaced, withdrawn or a placeholder. "
                         "A pending latest report is not discarded: the pair stays pending and is deferred or gated as the request says")
+    for a in spec.assessments:
+        if a.known_numerator is None and a.max_additional is None:
+            continue
+        rec = next((r for r in ev.secondary_reports if r["report_id"] == a.record_id), None)
+        bad = ("known_numerator and max_additional must both be given" if (a.known_numerator is None) != (a.max_additional is None)
+               else "a count bound applies only to a visible secondary report" if rec is None
+               else "a count bound applies only to a pending report with no recorded numerator" if rec["numerator"] is not None or not rec["denominator"]
+               else "counts must be non-negative and fit the cohort" if min(a.known_numerator or 0, a.max_additional or 0) < 0
+               or (a.known_numerator or 0) + (a.max_additional or 0) > rec["denominator"] else None)
+        if bad is None:
+            q = _quotes(a.sources) + " " + a.reason
+            missing = [n for n in (a.known_numerator, a.max_additional, rec["denominator"]) if Fraction(n) not in _nums(q) and not (n == 0 and re.search(r"\bno\b|\bzero\b", q, re.I))]
+            bad = f"count bound not stated in the cited text: {missing}" if missing else None
+        if bad:
+            res(f"fidelity.bound.{a.record_id}", "high", False, bad)
     opt_ids = {b.id for b in spec.bookings}
     for b in spec.bookings:
         parts = b.parts()
@@ -591,7 +611,8 @@ def normalize_spec(spec: DecisionSpec, ev: CaseEvidence) -> DecisionSpec:
 def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
     req, as_of = ev.request, ev.as_of
     budget = F(req.budget_usd)
-    assess = {a.record_id: Assessment(a.record_id, a.maturity, a.authority, a.exclude_from_pooling) for a in spec.assessments}
+    assess = {a.record_id: Assessment(a.record_id, a.maturity, a.authority, a.exclude_from_pooling, a.known_numerator, a.max_additional)
+              for a in spec.assessments}
     pairs = delivered_pairs(ev, eligible_only=True)
     metrics: dict[tuple[str, str], PairMetric] = {}
     for a, s in pairs:
@@ -619,7 +640,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
         m, scope, why = metrics[(a, s)], ev.scopes[s], []
         if m.primary_status != "confirmed" or not m.outcomes:
             why.append(f"primary {m.primary_status} (outcomes={m.outcomes})")
-        if request_gate_default and m.meets_limit is not True:
+        if request_gate_default and not m.clears_secondary:
             why.append(f"secondary {m.secondary_status} meets_limit={m.meets_limit}")
         for op, lim, sel, rid in per_place_rates:
             if (a, s) in sel and not (m.secondary_status == "confirmed" and m.secondary_pct is not None and compare(m.secondary_pct, op, lim)):
@@ -676,7 +697,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
                 why.append(f"prohibited by {prohibited[(pa, ps_)]}")
             if (pa, ps_) in blocked_pairs:
                 why.append(f"{pa}/{ps_} blocked by unresolved obligation")
-            if request_gate_default and m.meets_limit is not True:
+            if request_gate_default and not m.clears_secondary:
                 why.append(f"{pa}/{ps_} secondary {m.secondary_status} meets_limit={m.meets_limit}")
             for me in spec.min_evidence:
                 if (pa, ps_) in _expand(ev, me.selector, pairs) and pa not in me.exempt_ad_ids and (m.outcomes or 0) < me.min_confirmed_outcomes:

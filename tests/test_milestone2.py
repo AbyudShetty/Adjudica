@@ -540,3 +540,76 @@ def test_arm_facts_cite_outcome_reports_for_counts_and_secondary_reports_for_rat
     assert outcome_side and rate_side
     assert not any(s.startswith("secondary-report_") for r in outcome_side for s in r["sources"])
     assert not any(s.startswith("outcome-report_") for r in rate_side for s in r["sources"])
+
+
+# ---- bounded pending cohort (case_642 class): a partly adjudicated cohort with a stated worst case ----
+BOUND_Q = "The audit cohort is fixed at 100. 95 are adjudicated with 3 returns; 5 are unresolved and each can add at most one return."
+
+
+def _bound_ev(tmp_path):
+    t = synth.base_tables()
+    t["secondary_reports"][0] = synth.secondary("secondary-report_1", "delivery_1", None, 100, settles="2026-05-20")
+    return _ev(tmp_path, t, question=BOUND_Q)
+
+
+def _bound_spec(known=3, extra=5):
+    from campaign_agent.spec import EvidenceAssessment
+    a = EvidenceAssessment(record_id="secondary-report_1", known_numerator=known, max_additional=extra, reason="3 returns among the 95 adjudicated, 5 unresolved",
+                           sources=[rq(BOUND_Q)])
+    return DecisionSpec(case_id="case_900", assessments=[a])
+
+
+def _funds(model, ad="ad_1"):
+    return any(a["ad_id"] == ad for a in solve(model).allocations)
+
+
+def test_a_worst_case_that_meets_the_limit_clears_the_gate_while_the_report_stays_pending(tmp_path):
+    ev = _bound_ev(tmp_path)
+    assert not _funds(compile_spec(DecisionSpec(case_id="case_900"), ev))               # no stated bound: pending holds the pair
+    spec = _bound_spec()                                                               # worst case 8/100 = 8% <= 10%
+    assert not [r for r in validate_spec(spec, ev) if r.status == "fail"]
+    model = compile_spec(spec, ev)
+    m = model.metrics[("ad_1", "scope_1")]
+    assert m.secondary_status == "pending" and m.meets_limit is None and m.numerator is None   # never reported as confirmed
+    assert m.bound["known"] == 3 and m.bound["max_add"] == 5 and m.bound_clears is True
+    assert _funds(model)
+    facts, _ = build_facts(ev, spec, model, solve(model), {}, [])
+    stat = {r["statistic"]: r["display"] for r in facts.rows if r["entity"].get("ad_id") == "ad_1" and r["statistic"].startswith("bound_")}
+    assert stat["bound_additional_tolerable_count"] == "7" and stat["bound_high_rate_pct"].startswith("8") and "bound_low_rate_pct" in stat
+
+
+def test_a_worst_case_that_breaches_the_limit_keeps_the_pair_held(tmp_path):
+    ev = _bound_ev(tmp_path)
+    model = compile_spec(_bound_spec(known=3, extra=8), ev)                            # 11% > 10%
+    assert model.metrics[("ad_1", "scope_1")].bound_clears is False and not _funds(model)
+
+
+def test_a_count_bound_must_be_stated_in_the_cited_text_and_fit_the_cohort(tmp_path):
+    ev = _bound_ev(tmp_path)
+    def failed(spec):
+        return {r.check_id for r in validate_spec(spec, ev) if r.status == "fail"}
+    assert "fidelity.bound.secondary-report_1" in failed(_bound_spec(known=3, extra=2))     # "2" is not in the text
+    assert "fidelity.bound.secondary-report_1" in failed(_bound_spec(known=98, extra=5))   # exceeds the cohort and the text
+    other = _ev(tmp_path / "x", question=BOUND_Q)                                        # confirmed report: a bound does not apply
+    assert any(r.check_id == "fidelity.bound.secondary-report_1" for r in validate_spec(_bound_spec(), other) if r.status == "fail")
+
+
+def test_evaluator_applies_the_same_bound_independently(tmp_path):
+    from evaluator.decisions import bound_clears
+    request = {"secondary_operator": "<=", "secondary_limit_pct": "10"}
+    row = {"report_id": "secondary-report_1", "numerator": None, "denominator": 100}
+    spec = {"assessments": [{"record_id": "secondary-report_1", "known_numerator": 3, "max_additional": 5}]}
+    assert bound_clears(request, spec, [(row, "pending")]) is True
+    spec["assessments"][0]["max_additional"] = 8
+    assert bound_clears(request, spec, [(row, "pending")]) is False
+    assert bound_clears(request, {}, [(row, "pending")]) is None
+    assert bound_clears({"secondary_operator": ">=", "secondary_limit_pct": "10"}, {"assessments": [dict(spec["assessments"][0], max_additional=8)]}, [(row, "pending")]) is False
+
+
+def test_settlement_date_fact_cites_only_the_report_that_settles(tmp_path):
+    ev = _bound_ev(tmp_path)                       # secondary-report_1 settles 2026-05-20; the outcome report does not
+    spec = _bound_spec()
+    model = compile_spec(spec, ev)
+    facts, _ = build_facts(ev, spec, model, solve(model), {}, [])
+    row = next(r for r in facts.rows if r["statistic"] == "pending_report_settles_on" and r["entity"]["ad_id"] == "ad_1")
+    assert row["sources"] == ["secondary-report_1"]

@@ -25,7 +25,8 @@ Everything is in git history after the restructure commit (`f3b1d25`); the list 
 3. **Spec guard.** `spec.validate_spec` now rejects discarding the *latest* report of a series (authority `superseded`/`not_authoritative`) unless the reason, a quote or the record's own definition says it was replaced, withdrawn or a placeholder (`SUPERSESSION_CUE`). Found live (case_189). Checked against 64 saved specs with assessments: one hit, the defect itself.
 4. **Provenance.** Facts for test prices, bookings and ad limits now cite the signed note behind them (`record_ids`). Claim receipts use the emitted output position.
 5. **Repairs.** One targeted repair round for a satisfied-but-uncited eligibility obligation; proposed tests must carry a decision rule and identical proposals collapse (`dedupe_proposals`).
-6. **Operations.** `--limit`, manifest environment record, `scripts/usage_summary.py`, trace `reply_shape`.
+6. **Bounded pending cohort** (found live, cases 642/643, systematic across 5 runs). `EvidenceAssessment.known_numerator`/`max_additional` (`spec.py`, validated against the cited text and the cohort size) -> `metrics.pair_metrics` computes `PairMetric.bound`/`bound_clears` -> the gate in `spec.compile_spec` uses `clears_secondary`. The report stays pending and `meets_limit` stays null. `evaluator/decisions.bound_clears` re-derives it. Question: can a model abuse this to launder an unverified count into a funded pair (it must quote the text, but the quote is the request itself)? Does `>=` handle the adverse end correctly? Pooling across several deliveries?
+7. **Operations.** `--limit`, manifest environment record, `scripts/usage_summary.py`, trace `reply_shape`.
 
 ## 3. Evidence (all from run ledgers or evaluator reports)
 
@@ -44,7 +45,7 @@ See the table in `docs/VALIDATION_LOG.md`. In short: on the 30-case validation s
 ## 5. What I would like reviewed
 
 1. **Evaluator independence and strictness.** Read the diff of every evaluator file since `f3b1d25`. For each relaxation: is the new rule correct, is it tested in both directions, could it hide a real defect?
-2. **Test coverage.** `python -m pytest -q` (194 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
+2. **Test coverage.** `python -m pytest -q` (199 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
 3. **Fail-closed behaviour.** Find a path where a pending, retired, post-cutoff or unverified record can still reach an allocation. The `SUPERSESSION_CUE` guard is one such path; are there others (maturity flags, pooling exclusions, `exclude_from_pooling`)?
 4. **Sensitivity facts.** Construct a model where `relaxation_effects` gives a wrong answer.
 5. **Provider paths.** Anything in `llm.py` that could mix providers silently, lose usage records, or checkpoint a transport failure.

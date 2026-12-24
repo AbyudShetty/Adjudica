@@ -240,8 +240,21 @@ def build_facts(ev: CaseEvidence, spec: DecisionSpec, model: CompiledModel, plan
                 if m.numerator:
                     f.add("secondary_rate_if_numerator_minus_1_pct", Fraction((m.numerator - 1) * 100, m.denominator), "percent", "derived",
                           ssrc, metric=req.secondary_metric, **ent)
-        for d in m.pending_settles_on:
-            f.add("pending_report_settles_on", d, "date", "schedule", ssrc + osrc, **ent)
+        if m.bound:
+            bd, mk = m.bound, dict(metric=req.secondary_metric)
+            f.add("bound_known_count", bd["known"], "count", "derived", ssrc + [cid], **mk, **ent)
+            f.add("bound_max_additional_count", bd["max_add"], "count", "derived", ssrc + [cid], **mk, **ent)
+            f.add("bound_denominator", bd["den"], "count", "observed", ssrc, **mk, **ent)
+            f.add("bound_low_rate_pct", bd["low_pct"], "percent", "derived", ssrc + [cid], **mk, **ent)
+            f.add("bound_high_rate_pct", bd["high_pct"], "percent", "derived", ssrc + [cid], **mk, **ent)
+            f.add("bound_clears_limit", bool(m.bound_clears), "bool", "derived", ssrc + [cid], **mk, **ent)
+            room = math.floor(bd["den"] * lim / 100) - bd["known"] if op == "<=" else None
+            if room is not None and room >= 0:
+                f.add("bound_additional_tolerable_count", room, "count", "derived", ssrc + [cid], **mk, **ent)
+        for d in m.pending_settles_on:   # cite only the report(s) that actually settle on that date
+            owners = [r["report_id"] for r in ev.outcome_reports + ev.secondary_reports
+                      if r["report_id"] in ssrc + osrc and r.get("settles_on") == d]
+            f.add("pending_report_settles_on", d, "date", "schedule", owners or ssrc + osrc, **ent)
     # funnel, ineligible, peer
     for r in ev.outcome_reports:
         d = ev.deliveries[r["delivery_id"]]
