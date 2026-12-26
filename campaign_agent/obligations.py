@@ -148,11 +148,19 @@ def detect(ev: CaseEvidence) -> list[EvidenceObligation]:
     return sorted(out, key=lambda o: (prio[o.purpose], o.id))[:MAX_OBLIGATIONS]
 
 
+def _relevant(feature: str | None, ob: EvidenceObligation) -> bool:
+    """The answered feature must share a word stem with the requirement that triggered the obligation (lenient: 5-letter prefixes)."""
+    stems = lambda s: {w[:5] for w in re.findall(r"[a-z]{4,}", (s or "").lower())} - {"video", "image", "shown", "visib", "frame", "which", "there", "their", "that", "this", "with", "from"}
+    return bool(stems(feature) & stems((ob.trigger or {}).get("quote")))
+
+
 def covers(obs: dict, ob: EvidenceObligation) -> bool:
     if obs.get("ad_id") != ob.ad_id or obs.get("extraction_status") != "ok" or obs.get("observation_status") != "ok":
         return False
-    if ob.purpose == "eligibility" and obs.get("extraction_status") == "ok" and obs.get("features") is not None             and not any(f.get("present") in ("yes", "no") for f in obs["features"]):
-        return False   # an observation that answers every feature "unclear" establishes nothing; the pair stays held
+    if ob.purpose == "eligibility" and obs.get("extraction_status") == "ok" and obs.get("features") is not None             and not any(f.get("present") in ("yes", "no") and _relevant(f.get("feature"), ob) for f in obs["features"]):
+        return False   # an answer about an unrelated feature, or "unclear" throughout, establishes nothing; the pair stays held
+    if ob.purpose == "eligibility" and obs.get("features") is None:
+        return False
     if ob.delivery_id and obs.get("delivery_id") != ob.delivery_id:
         return False
     if ob.window_ms and obs.get("requested_window_ms"):

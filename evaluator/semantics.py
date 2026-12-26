@@ -32,7 +32,8 @@ TEST_FEE = re.compile(
 _PAST = r"(?:completed|existing|finished|historical|past|prior|recorded)"
 EXPERIMENT = re.compile(
     r"\b(?:a/b(?! (?:report|result|readout))|follow.up test|test (?:slot|both arms)|future test|controlled (?:test|comparison)|"
-    rf"(?<!for )(?<!for the )(?:a|one|next|an?|the) (?:(?!{_PAST}\b)[a-z-]+ ){{0,3}}(?:test|experiment)\b(?![- ](?:mode|drive|failure)))", re.I
+    rf"(?<!for )(?<!for the )(?:a|one|next|an?|the) (?:(?!{_PAST}\b)[a-z-]+ ){{0,3}}(?:test|experiment)\b(?![- ](?:mode|drive|failure))|"
+    r"(?:design|plan|propose|recommend|outline)\b[^.?!]{0,40}\b(?:test|experiment)\b)", re.I
 )
 MEDIA_REQUEST = re.compile(r"timestamp|actual footage|served (?:footage|playback|window)|same master|shoe still|inspect the (?:video|image)", re.I)
 REFUSAL = re.compile(r"\b(?:no|not|never|must|only|requires?|required|needs?|outside|excluded?|ineligible|prohibit|closed|pause|reject|clear(?:ed|ance)|reserve|hold|without)\b", re.I)
@@ -312,6 +313,16 @@ def timestamps(text):
             for m in TIME.finditer(text or "") if int(m[2]) < 60]
 
 
+def timestamp_slacks(text):
+    """Rounding allowance per displayed timestamp, from that value's own precision (whole seconds 999 ms, tenths 50, hundredths 5, ms 0)."""
+    out = []
+    for m in TIME.finditer(text or ""):
+        if int(m[2]) < 60:
+            places = len(m[3] or "")
+            out.append(999 if places == 0 else 0 if places >= 3 else 5 * 10 ** (2 - places))
+    return out
+
+
 def audit_creative(evidence, row, requirements):
     problems = []
     cited = {r["source_id"] for r in row["evidence_refs_json"]}
@@ -329,10 +340,8 @@ def audit_creative(evidence, row, requirements):
             delivery_ids = {r["delivery_id"] for r in evidence.records[ref]}
             segments = [s for s in evidence.tables["video_segments"] if s["delivery_id"] in delivery_ids
                         and (s["segment_report_id"] == ref or s["segment_report_id"] in cited)]
-            places = [len(f) for f in re.findall(r":\d{2}\.(\d+)", snippet)]
-            slack = 999 if not places else 0 if min(places) >= 3 else 5 * 10 ** (2 - min(places))   # half a displayed unit: 50 ms for tenths, 5 ms for hundredths
-            if any(not any(s["segment_start_ms"] - slack <= t <= s["segment_end_ms"] + slack
-                           for s in segments) for t in times):
+            if any(not any(s["segment_start_ms"] - sl <= t <= s["segment_end_ms"] + sl for s in segments)
+                   for t, sl in zip(times, timestamp_slacks(snippet))):
                 problems.append(f"creative timestamp lies outside cited segments for {ref}")
         if ref and ref.startswith("ad_") and snippet and not times:
             quote = re.fullmatch(r'["“](.+)["”]', snippet)

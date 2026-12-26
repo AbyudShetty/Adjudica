@@ -157,7 +157,8 @@ def test_obligation_coverage_grounding_and_fail_closed(tmp_path):
     ev = _ev(tmp_path)
     ob = EvidenceObligation("evob:1", "eligibility", "ad_1", "scope_1", "delivery_1", (0, 5000), "q",
                             {"source_type": "record", "source_id": "ad-limit_1", "field": "reason", "quote": "Approved."})
-    good = {"ad_id": "ad_1", "delivery_id": "delivery_1", "requested_window_ms": [0, 5000], "extraction_status": "ok", "observation_status": "ok"}
+    good = {"ad_id": "ad_1", "delivery_id": "delivery_1", "requested_window_ms": [0, 5000], "extraction_status": "ok", "observation_status": "ok",
+            "features": [{"feature": "placement approved", "present": "yes"}]}
     assert covers(good, ob) and not covers(good | {"delivery_id": "delivery_9"}, ob) and not covers(good | {"requested_window_ms": [0, 2000]}, ob)
     media = {"media-obs:abc": good | {"observation_id": "media-obs:abc", "observation_text": "runner faces the camera outdoors"}}
     spec = DecisionSpec(case_id="case_900")
@@ -373,8 +374,9 @@ def test_dated_clearance_clause_is_not_a_content_requirement_but_content_clause_
 
 def test_video_with_unknown_served_window_cannot_certify_eligibility():
     ob = EvidenceObligation("evob:1", "eligibility", "ad_1", "scope_1", "delivery_1", None, "q",
-                            {"source_type": "record", "source_id": "x", "field": "reason", "quote": "q"})
-    vid = {"ad_id": "ad_1", "delivery_id": "delivery_1", "requested_window_ms": [0, 6000], "extraction_status": "ok", "observation_status": "ok"}
+                            {"source_type": "record", "source_id": "x", "field": "reason", "quote": "side-on view required"})
+    vid = {"ad_id": "ad_1", "delivery_id": "delivery_1", "requested_window_ms": [0, 6000], "extraction_status": "ok", "observation_status": "ok",
+           "features": [{"feature": "side-on view", "present": "yes"}]}
     assert not covers(vid, ob)
     img = {k: v for k, v in vid.items() if k != "requested_window_ms"}
     assert covers(img, ob)                     # a still image has no playback window
@@ -703,14 +705,16 @@ def test_bookings_obey_zero_capacity_and_per_placement_rate_gates(tmp_path):
 
 
 def test_an_all_unclear_observation_does_not_satisfy_an_eligibility_obligation(tmp_path):
-    """Review D06: an observed window says where the model looked, not what the placement requires."""
+    """Reviews D06 (passes 1 and 2): an observed window says where the model looked, not what the placement requires."""
     ob = EvidenceObligation(id="ob1", purpose="eligibility", ad_id="ad_1", scope_id="scope_1", delivery_id="delivery_1", window_ms=None,
-                            question="q", trigger={})
+                            question="q", trigger={"quote": "The rider must be holding the wrapped bar"})
     seen = {"ad_id": "ad_1", "delivery_id": "delivery_1", "extraction_status": "ok", "observation_status": "ok"}
-    assert not covers(seen | {"features": [{"feature": "rider cue", "present": "unclear"}]}, ob)
-    assert not covers(seen | {"features": []}, ob)
-    assert covers(seen | {"features": [{"feature": "rider cue", "present": "no"}]}, ob)      # a definite "no" is an answer (the pair is then excluded)
-    assert covers(seen | {"features": [{"feature": "a", "present": "unclear"}, {"feature": "b", "present": "yes"}]}, ob)
+    feat = lambda *fs: seen | {"features": [{"feature": n, "present": p} for n, p in fs]}
+    assert not covers(feat(("rider holding bar", "unclear")), ob) and not covers(feat(), ob) and not covers(seen, ob)   # unclear, empty, key missing
+    assert not covers(feat(("camera present", "yes"), ("rider holding bar", "unclear")), ob)    # an unrelated definite answer is not the requirement
+    assert covers(feat(("rider holding bar", "no")), ob)                                       # a definite answer on the required feature (the pair is then excluded)
+    assert covers(feat(("camera present", "yes"), ("wrapped bar visible", "yes")), ob)
+
 
 
 def test_resume_refuses_a_changed_case_selection_and_records_accepted_overrides(tmp_path, monkeypatch):
@@ -727,3 +731,103 @@ def test_resume_refuses_a_changed_case_selection_and_records_accepted_overrides(
     assert not (tmp_path / "runs" / run_id / "identity_transitions.jsonl").exists()
     m.cmd_run(argparse.Namespace(**(base | {"resume": run_id, "cases": "case_01", "allow_identity_change": True})))
     assert "case selection" in (tmp_path / "runs" / run_id / "identity_transitions.jsonl").read_text(encoding="utf-8")
+
+
+# ---- second review pass: reproductions turned into regressions (normal validation / lowering paths) ----
+def test_pass2_bound_ignores_numbers_from_unrelated_sentences_and_matches_quotes_loosely(tmp_path):
+    q = "The audit cohort is fixed at 100. 98 are adjudicated with 1 return; 2 are unresolved and each can add at most one return. The creative had 0 image edits."
+    t = synth.base_tables()
+    t["secondary_reports"][0] = synth.secondary("secondary-report_1", "delivery_1", None, 100, settles="2026-05-20")
+    ev = _ev(tmp_path, t, question=q, secondary_limit_pct="3")
+    from campaign_agent.spec import EvidenceAssessment
+
+    def failed(known, quote):
+        a = EvidenceAssessment(record_id="secondary-report_1", known_numerator=known, max_additional=2, reason="r", sources=[rq(quote)])
+        return "fidelity.bound.secondary-report_1" in {r.check_id for r in validate_spec(DecisionSpec(case_id="case_900", assessments=[a]), ev) if r.status == "fail"}
+    assert failed(0, "The creative had 0 image edits.")              # the zero is borrowed from an unrelated sentence
+    assert failed(0, "98 are adjudicated with 1 return")             # even with a genuine cohort quote
+    assert not failed(1, "98 are adjudicated with 1 return")
+    assert not failed(1, "98  ARE adjudicated with 1 return")        # capitalisation and spacing do not matter
+
+
+def test_pass2_authority_needs_the_records_own_series_and_obeys_latest_only(tmp_path):
+    from campaign_agent.spec import EvidenceAssessment
+    t = synth.base_tables()
+    t["secondary_reports"] += [synth.secondary("secondary-report_97", "delivery_1", 2, 50, on="2026-05-05"),
+                               synth.secondary("secondary-report_98", "delivery_1", None, None, on="2026-05-06", settles="2026-05-10")]
+    ev = _ev(tmp_path, t, question="Use its latest published snapshot even if reconciliation is pending. The two batches had mutually exclusive subjects.")
+
+    def failed(rid, quote, source_id=None, **kw):
+        ref = SourceRef(source_type="record", source_id=source_id, field="measurement_definition", quote=quote) if source_id else rq(quote)
+        a = EvidenceAssessment(record_id=rid, reason="r", sources=[ref], **kw)
+        return f"fidelity.assessment.{rid}" in {r.check_id for r in validate_spec(DecisionSpec(case_id="case_900", assessments=[a]), ev) if r.status == "fail"}
+    assert failed("secondary-report_97", "Use its latest published snapshot even if reconciliation is pending.", authority="controlling")   # latest-only wins, "reconciliation" is no cue
+    assert failed("delivery_1", "The two batches had mutually exclusive subjects.", exclude_from_pooling=True)                               # "exclusive" is not "excluded"
+    assert failed("secondary-report_98", "Signed review replacing the cumulative snapshot", source_id="outcome-report_2", authority="not_authoritative")   # another delivery's report
+
+
+def test_pass2_a_cited_cap_is_not_an_enforced_cap_and_history_is_not_a_current_cap(tmp_path):
+    from campaign_agent.spec import SpendCap, uncovered_caps
+    q = "The shared cap published and effective on 2026-05-12 was $158. The shared cap published and effective on 2026-05-18 is $135."
+    ev = _ev(tmp_path, question=q, budget_usd="150")
+    objective_only = DecisionSpec(case_id="case_900")
+    objective_only.objective.sources = [rq("The shared cap published and effective on 2026-05-18 is $135.")]
+    assert [u["amount"] for u in uncovered_caps(objective_only, ev)] == ["$135"]          # a citation alone enforces nothing
+    cap = SpendCap(id="c2", group="g", selector=Selector(), bound_usd="135", sources=[rq("The shared cap published and effective on 2026-05-18 is $135.")])
+    assert uncovered_caps(DecisionSpec(case_id="case_900", spend_caps=[cap]), ev) == []   # the superseded $158 needs no typed cap
+
+
+def test_pass2_supersession_links_must_name_an_earlier_version_of_the_same_cap():
+    from campaign_agent.spec import SpendCap, _select_cap_versions
+    src = [SourceRef(source_type="request", source_id="c", field="question", quote="q")]
+    old = SpendCap(id="old", group="g", selector=Selector(), bound_usd="158", published_on="2026-05-12", effective_on="2026-05-12", sources=src)
+    new = SpendCap(id="new", group="g", selector=Selector(), bound_usd="135", published_on="2026-05-18", effective_on="2026-05-18",
+                   supersedes=["new", "old"], sources=src)
+    assert [c.id for c in _select_cap_versions([old, new], "2026-05-19", [])] == ["new"]             # self-link ignored, real link honoured
+    newer = SpendCap(id="newer", group="g", selector=Selector(), bound_usd="120", published_on="2026-05-30", effective_on="2026-05-30", supersedes=["new"], sources=src)
+    old_bad = old.model_copy(update={"supersedes": ["new"]})                                         # an older version cannot supersede a later one
+    assert [c.id for c in _select_cap_versions([old_bad, new, newer], "2026-05-19", [])] == ["new"]
+
+
+def test_pass2_a_rate_override_replaces_the_request_gate_only_where_it_governs(tmp_path):
+    t = synth.base_tables()
+    t["secondary_reports"][0] = synth.secondary("secondary-report_1", "delivery_1", None, None, settles="2026-05-20")   # ad_1 pending
+    ev = _ev(tmp_path, t, question="Fund the best placement.")
+    only_ad2 = RateConstraint(id="r1", aggregation="per_placement", operator="<=", limit_pct="10", replaces_request_default=True,
+                              selector=Selector(ad_ids=["ad_2"]), sources=[rq("Fund the best placement.")])
+    model = compile_spec(DecisionSpec(case_id="case_900", rate_constraints=[only_ad2]), ev)
+    assert all(c.ad_id != "ad_1" for c in model.candidates)       # ad_1 is outside the override: the request gate still holds it
+
+
+def test_pass2_providers_require_a_completed_turn_and_a_clean_exit():
+    import json as _j, types
+    import campaign_agent.llm as llm
+    from campaign_agent.llm import CodexCLIProvider, CopilotCLIProvider, ProviderUnavailable, RateGate
+    schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+    msg = {"type": "item.completed", "item": {"id": "i", "type": "agent_message", "text": '{"n": 1}', "phase": "final_answer"}}
+    run = lambda out, rc: (lambda *a, **k: types.SimpleNamespace(stdout=out, stderr="", returncode=rc))
+    p = CodexCLIProvider(gate=RateGate(0), exe="x", max_retries=0, rate_limit_backoff_s=0.01, max_rate_limit_wait_s=0.1)
+    with __import__("pytest").MonkeyPatch.context() as mp:
+        mp.setattr(llm.subprocess, "run", run(_j.dumps(msg) + "\n", 0))      # a message but no turn.completed
+        with __import__("pytest").raises(ProviderUnavailable):
+            p.complete("s", [llm.Message("x")], schema, role="t", case_id=None)
+        c = CopilotCLIProvider(gate=RateGate(0), exe="x", max_retries=0, rate_limit_backoff_s=0.01, max_rate_limit_wait_s=0.1)
+        mp.setattr(llm.subprocess, "run", run(_j.dumps({"type": "assistant.message", "data": {"content": '{"n": 1}'}}) + "\n", 1))   # exit 1
+        with __import__("pytest").raises(ProviderUnavailable):
+            c.complete("s", [llm.Message("x")], schema, role="t", case_id=None)
+
+
+def test_pass2_budget_and_capacity_relaxation_and_mixed_precision_timestamps():
+    from campaign_agent.optimize import relaxation_effects, solve
+    from tests.test_optimize import alloc, div, model
+    m = model([div("A", 6)], [], 100)                                    # only the budget limits A
+    assert relaxation_effects(m, solve(m)) == {"budget": True}
+    from evaluator.semantics import timestamp_slacks
+    assert timestamp_slacks("00:00.0-00:03.049") == [50, 0]               # each value keeps its own precision
+    assert timestamp_slacks("00:01-00:03") == [999, 999]
+
+
+def test_pass2_experiment_cue_catches_design_requests():
+    from evaluator.semantics import EXPERIMENT
+    assert EXPERIMENT.search("Design an assignment plan for the next creative test.")
+    assert not EXPERIMENT.search("Review the A/B report and the completed test drive.")

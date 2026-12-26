@@ -404,7 +404,7 @@ class CodexCLIProvider(CLIProvider):
         if violations:   # never accept a turn in which the agent used tools: it may have seen data outside the evidence boundary
             return LLMResult(None, "error", usage, False, raw=",".join(violations), error=f"tool_use_violation: {violations[:5]}",
                              resolved_model=resolved)
-        if failed or (p.returncode != 0 and not completed):   # an explicit failed turn wins over any message that came before it
+        if failed or not completed:   # only an explicitly completed turn is a result; a failed turn wins over any earlier message
             return LLMResult(None, "error", usage, False, raw=p.stdout[-1500:], error=err or (p.stderr or "codex turn did not complete")[-300:],
                              resolved_model=resolved)
         if err is not None and final is None:
@@ -582,7 +582,7 @@ class CopilotCLIProvider(CLIProvider):
         if violations:
             return LLMResult(None, "error", usage, False, raw=",".join(violations),
                              error=f"tool_use_violation: {violations[:5]}", resolved_model=resolved or self.model)
-        if (p.returncode != 0 or failed) and (failed or not final.strip()):
+        if p.returncode != 0 or failed or not final.strip():   # a message from a process that exited non-zero is not a result
             return LLMResult(None, "error", usage, False, raw=p.stdout[-1500:],
                              error=(err or p.stderr or "copilot command failed")[-500:], resolved_model=resolved or self.model)
         txt = final.strip()

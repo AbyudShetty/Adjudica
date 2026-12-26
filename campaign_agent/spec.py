@@ -154,9 +154,10 @@ class ExclusiveGroup(_M):
     sources: list[SourceRef] = Field(min_length=1)
 
 
-CONTROL_CUE = re.compile(r"controls?\b|controlling|signed|replac|supersed|authoritative|reconcil|final(?:ized)? (?:report|audit|count|review)|settled", re.I)
-EXCLUDE_CUE = re.compile(r"invalid|refill|leak|contaminat|duplicate|overlap|exclu|not comparable|incompatible|placeholder|retired|void|withdrawn|ineligible|"
+CONTROL_CUE = re.compile(r"controls?\b|controlling|signed|replac|supersed|authoritative|final(?:ized)? (?:report|audit|count|review)|settled", re.I)
+EXCLUDE_CUE = re.compile(r"invalid|refill|leak|contaminat|duplicate|overlap|exclud(?:e|ed|es|ing)\b|not comparable|incompatible|placeholder|retired|void|withdrawn|ineligible|"
                          r"not part|different (?:cohort|audience|window|population)|planning attribution|re-?assign", re.I)
+LATEST_ONLY = re.compile(r"\b(?:use|take|rely on|follow)\b[^.?!]{0,40}\blatest\b|\blatest\b[^.?!]{0,30}\b(?:published|snapshot|audit|report)\b[^.?!]{0,40}\b(?:controls?|governs?|decides?)\b", re.I)
 SUPERSESSION_CUE = re.compile(r"supersed|replac|placeholder|retired|withdrawn|void|invalid|not (?:approved|valid)|correct(?:ed|ion)|restat", re.I)
 
 
@@ -236,6 +237,16 @@ NUMWORD = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.I)
 def _nums(s: str) -> set[Fraction]:
     """Numbers stated in text: digits and spelled-out counts ("two days")."""
     return {F(m.replace(",", "")) for m in NUM.findall(s)} | {NUMBER_WORDS[w.lower()] for w in NUMWORD.findall(s)}
+
+
+COHORT_WORDS = re.compile(r"adjudicat|unresolved|cohort|denominator|reviewed", re.I)
+
+
+def cohort_text(question: str, quotes: list[str]) -> str:
+    """Only the sentences that talk about the cohort, and only if a cited quote lies inside one of them. Numbers from unrelated
+    sentences never count. (Mirrored in evaluator/decisions.py.)"""
+    sents = [s for s in re.split(r"(?<=[.!?])\s+", question) if COHORT_WORDS.search(s)]
+    return " ".join(sents) if any(_norm(q) in _norm(s) or _norm(s) in _norm(q) for q in quotes for s in sents) else ""
 
 
 def count_bound_problem(known: int, extra: int, den: int, operator: str, text: str) -> Optional[str]:
@@ -386,6 +397,17 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
     for a in spec.assessments:
         quoted = " ".join(r.quote or "" for r in a.sources)
         rec_row = reports.get(a.record_id)
+        own_delivery = rec_row[0]["delivery_id"] if rec_row else (a.record_id if a.record_id in delivery_ids else None)
+        foreign = [r.source_id for r in a.sources if r.source_type == "record" and r.source_id in reports
+                   and own_delivery and reports[r.source_id][0]["delivery_id"] != own_delivery]
+        if foreign and (a.authority or a.exclude_from_pooling):
+            res(f"fidelity.assessment.{a.record_id}", "high", False,
+                f"authority or exclusion cites a report of another delivery ({foreign[0]}); cite the record's own series")
+        if rec_row and a.authority == "controlling" and LATEST_ONLY.search(ev.request.question) \
+                and any(r["delivery_id"] == rec_row[0]["delivery_id"] and r["reported_on"] > rec_row[0]["reported_on"]
+                        for r in (ev.outcome_reports if rec_row[1] == "outcome" else ev.secondary_reports)
+                        if r["report_id"] != a.record_id and r[("event" if rec_row[1] == "outcome" else "metric")] == rec_row[2]):
+            res(f"fidelity.assessment.{a.record_id}", "high", False, "the request directs the latest report; an older report cannot be marked controlling")
         if rec_row and (a.authority == "controlling" or a.maturity == "final"):
             rec, kind, series = rec_row
             pool = ev.outcome_reports if kind == "outcome" else ev.secondary_reports
@@ -401,9 +423,7 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
         if a.known_numerator is None and a.max_additional is None:
             continue
         rec = next((r for r in ev.secondary_reports if r["report_id"] == a.record_id), None)
-        cited = any(r.source_type == "request" and r.source_id == ev.request.case_id and r.quote and r.quote in ev.request.question
-                    for r in a.sources)
-        req_text = ev.request.question if cited else ""   # the request's own words (a verbatim quote must be cited); never the model's reason
+        req_text = cohort_text(ev.request.question, [r.quote for r in a.sources if r.source_type == "request" and r.source_id == ev.request.case_id and r.quote])
         bad = ("known_numerator and max_additional must both be given" if (a.known_numerator is None) != (a.max_additional is None)
                else "a count bound applies only to a visible secondary report" if rec is None
                else "a count bound applies only to a genuinely pending report (no numerator, a settlement date, a fixed denominator)"
@@ -458,7 +478,7 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
         if not any(RESTRICTIVE.search(source_text(ev, r, media_obs) if not r.quote else r.quote) for r in p.sources):
             out.append(ValidationResult(check_id=f"probe.prohibition_language.{p.id}", severity="high", status="warn",
                                         message=f"prohibition {p.id} cites no restrictive wording (closed/cannot/not approved/requires/"
-                                                "ineligible/...). A descriptive phrase is not a ban; remove it or cite the controlling restriction."))
+                                                "ineligible/...). A descriptive phrase or a media observation is not a ban by itself; add a source quoting the requirement it enforces, or remove the prohibition."))
     if not any(r.status == "fail" for r in out):
         res("spec.structural", "info", True, "all references, selectors, units and dates validated")
     return out
@@ -532,13 +552,17 @@ def uncovered_caps(spec: DecisionSpec, ev: CaseEvidence) -> list[dict]:
     known = {F(c.bound_usd) for c in spec.spend_caps}
     known |= {F(s["max_spend_usd"]) for s in ev.scopes.values() if s["max_spend_usd"] is not None}
     known |= {F(l["max_spend_usd"]) for l in ev.ad_limits if l["max_spend_usd"] is not None}
-    cited = _norm(" ".join(r.quote or "" for r in _all_refs(spec) if r is not None))
+    sents = [m.group(0) for m in re.finditer(r"[^.!?]*\b(?:cap|ceiling|at most|no more than|not to exceed)\b[^.!?]*", ev.request.question, re.I)]
+    dates = [max(DATE.findall(s), default=None) for s in sents]
+    newest = max((d for d in dates if d), default=None)
     out = []
-    for m in re.finditer(r"[^.!?]*\b(?:cap|ceiling|at most|no more than|not to exceed)\b[^.!?]*", ev.request.question, re.I):
-        for a in re.finditer(r"\$(\d[\d,]*(?:\.\d+)?)", m.group(0)):
+    for s, d in zip(sents, dates):
+        if d and newest and d < newest:
+            continue   # an older dated version of a cap the request itself replaces: history, not a current constraint
+        for a in re.finditer(r"\$(\d[\d,]*(?:\.\d+)?)", s):
             v = F(a.group(1).replace(",", ""))
-            if v != budget and v not in known and _norm(a.group(0)) not in cited:
-                out.append({"amount": a.group(0), "sentence": m.group(0).strip()})
+            if v != budget and v not in known:   # a quote is not enforcement: only a typed cap or a database limit counts
+                out.append({"amount": a.group(0), "sentence": s.strip()})
     return out
 
 
@@ -621,7 +645,9 @@ def _select_cap_versions(caps: list[SpendCap], as_of: str, log: list[dict]) -> l
         vs = [c for c in caps if c.group == g]
         active = [c for c in vs if c.approval == "approved" and (c.published_on or "0000") <= as_of
                   and (c.effective_on or c.published_on or "0000") <= as_of]
-        superseded = {s for c in active for s in c.supersedes}   # a draft or future replacement removes nothing
+        when = {c.id: (c.effective_on or c.published_on or "") for c in vs}
+        # a link counts only if it names an earlier version of the same cap; self-links and cycles remove nothing
+        superseded = {s for c in active for s in c.supersedes if s != c.id and s in when and when[s] < when[c.id]}
         live = [c for c in active if c.id not in superseded]
         for c in vs:
             if c not in live:
@@ -686,7 +712,10 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
     for p in spec.prohibitions:
         for k in _expand(ev, p.selector, pairs):
             prohibited[k] = p.id
-    request_gate_default = not any(r.replaces_request_default for r in spec.rate_constraints)
+    replaced = set()   # pairs whose governing rate rule replaces the request's own limit; elsewhere the request gate still applies
+    for r in spec.rate_constraints:
+        if r.replaces_request_default:
+            replaced |= set(_expand(ev, r.selector, pairs + [(p.ad_id, p.scope_id) for b in spec.bookings for p in b.parts()]))
     per_place_rates = [(r.operator, F(r.limit_pct), _expand(ev, r.selector, pairs + [(p.ad_id, p.scope_id) for b in spec.bookings for p in b.parts()]), r.id, r.basis)
                        for r in spec.rate_constraints if r.aggregation == "per_placement"]
 
@@ -694,7 +723,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
         m, scope, why = metrics[(a, s)], ev.scopes[s], []
         if m.primary_status != "confirmed" or not m.outcomes:
             why.append(f"primary {m.primary_status} (outcomes={m.outcomes})")
-        if request_gate_default and not m.clears_secondary:
+        if (a, s) not in replaced and not m.clears_secondary:
             why.append(f"secondary {m.secondary_status} meets_limit={m.meets_limit}")
         for op, lim, sel, rid, _basis in per_place_rates:
             if (a, s) in sel and not (m.secondary_status == "confirmed" and m.secondary_pct is not None and compare(m.secondary_pct, op, lim)):
@@ -751,7 +780,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
                 why.append(f"prohibited by {prohibited[(pa, ps_)]}")
             if (pa, ps_) in blocked_pairs:
                 why.append(f"{pa}/{ps_} blocked by unresolved obligation")
-            if request_gate_default and not m.clears_secondary:
+            if (pa, ps_) not in replaced and not m.clears_secondary:
                 why.append(f"{pa}/{ps_} secondary {m.secondary_status} meets_limit={m.meets_limit}")
             part_lim = effective_limit([l for l in ev.ad_limits if l["scope_id"] == ps_ and l["ad_id"] == pa], as_of)
             if part_lim is not None and part_lim["remaining_capacity"] == 0:   # same hold a divisible placement gets
@@ -846,7 +875,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
         for g, members in groups.items():
             coeffs: dict[str, Fraction] = {}
             for c, p in members:
-                if p["num"] is None or p["den"] is None:
+                if p["num"] is None or p["den"] is None or F(p["den"]) <= 0:
                     blocked.append({"constraint": r.id, "resolution": "missing_evidence", "blocks": [[p["ad_id"], p["scope_id"]]]})
                     rows.append(LinearRow(f"block:{r.id}:{c.var_id}", {c.var_id: Fraction(1)}, "<=", Fraction(0), r.id))
                     continue

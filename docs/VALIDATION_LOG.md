@@ -19,6 +19,8 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 | 8 | run-20261224T121515Z-c6de7d9f | 4 (642, 643, 88, 409) | 4 ok | 4 PASS_WITH_WARNINGS | After the settlement-date source fix. |
 | 9 | run-20261224T121707Z-5457bc92 | 40 unseen (stride-sampled, pilot/iteration9.json) | 40 ok | 30 PASS, 9 PASS_WITH_WARNINGS, 1 FAIL (case_520: "its" after a sentence naming two ads; prompt rule added, no evaluator change) | First look at cases outside every earlier set; no decision error found by the deterministic evaluator. Judge: 180 pass, 55 fail, 5 not assessed over 40 cases (see below). |
 | 10 | run-20261224T132456Z-929228ac | 6 (546, 575, 505, 479, 355, 257) | 6 ok | 4 PASS, 2 PASS_WITH_WARNINGS | After the sensitivity fix. Judge covered 257, 355, 479 (505, 546, 575 hit the Codex usage limit: unjudged). |
+| 12 | run-20261226T081714Z-cc7422a7 | 12 (media-heavy and decision cases) | 12 ok | 7 PASS, 3 PASS_WITH_WARNINGS, 2 FAIL | After review pass 2. All 12 allocations equal the earlier good runs, so the stricter media-relevance rule caused no new holds. case_86: a prohibition cited only a media observation (no restrictive requirement); case_126: the known judge-dependent optimality check. |
+| 13 | run-20261226T082124Z-39dad638, run-20261226T082243Z-55284e63 | 2 (86, 126), run twice | 4 ok | both runs: only `decision.optimality` not assessed (delivered footage governs approval) | After the prohibition prompt rule: case_86 now cites the requirement and the observation in both repeats. |
 
 "Not assessed" cases 86 and 126 need the judge: delivered footage governs approval and the evaluator cannot verify optimality from records alone.
 
@@ -100,6 +102,28 @@ The code was NOT ready to freeze. Status of each finding after this round (suite
 | C02 relaxations lacking boundary tests | partly fixed | the Codex judge adapter revision is bumped (`codex/2`) so receipts from before the hook/plugin isolation are not reused. Near-neighbour tests for the other relaxations are still open |
 
 Consequence: iterations 1-10 describe a revision that had these defects. Release evidence must be re-collected on one final revision.
+
+## Release review pass 2 (Codex, 2026-12-26; `docs/release_review_findings_pass2.md`)
+Verdict again: not ready. Seven decision-affecting findings, all reproduced by hand-edited specs. Status after this round (suite: 220 passed, 1 skipped):
+
+| Finding | Status | What changed |
+|---|---|---|
+| D01 bound borrows unrelated numbers / quote formatting | fixed | the bound's text is only the request sentences about the cohort (adjudicated, unresolved, cohort, denominator, reviewed), and a cited quote must lie in one of them; quote matching ignores case and spacing; the evaluator mirrors this. Floors stay unsupported by policy, now stated in the prompt |
+| D02 authority and exclusion cues | fixed for the reproductions | "reconcil" removed from the control cue, "exclusive" no longer reads as exclusion; an authority or exclusion cannot cite another delivery's report; "use the latest published snapshot" blocks marking an older report controlling. Not done: separate comparison exclusions from rollout exclusions, and evaluator-side typed exclusion receipts (open) |
+| D03 caps | fixed | a cited quote no longer counts as enforcement (only typed caps, scope caps and database limits cover an amount); an older dated version of a cap the request itself replaces is history and needs no typed cap (removes the false hold on case 386) |
+| D04 supersession | fixed | a link counts only if it names an earlier version of the same cap; self-links and later targets remove nothing |
+| D05 rate override scope | fixed | the override replaces the request gate only for the pairs its selector governs; a booking component with a non-positive projected denominator blocks |
+| D06 media | partly fixed | a definite answer must be on a feature sharing a word stem with the requirement that triggered the obligation; a missing `features` key no longer covers. Citation placement (`grounded`) is still loose, and the stem rule may over-hold paraphrased feature names: **must be checked on live cases 86 and 126** |
+| D07 provider completion | fixed | Codex requires `turn.completed`; Copilot treats any non-zero exit as an error. Whether a real Copilot ever emits a recoverable generic error is not established |
+| F01 | fixed | the budget row also lifts the model budget; capacity rows are lifted in their own units. Rate floors still have no key (unknown, not "no change") |
+| F02 | fixed | each timestamp keeps its own precision |
+| F03 | partly fixed | the case list is always compared (an empty manifest list no longer passes), the API route is part of the identity, transitions record old and new identity and cases. The evaluator still does not compare checkpoint provenance with the manifest (open) |
+| F04 attribution exemptions | **open** | the deterministic evaluator can pass some same-sentence wrong-value claims; the judge sample is the backstop |
+| F05 usage on timeout | **open** | token and cost totals remain a lower bound |
+| C01 | fixed | explicit design/plan/recommend requests match the experiment cue (no extra matches on the 500 real requests) |
+| C02 | partly fixed | new regressions run through `validate_spec` and `compile_spec` with unrelated-zero, near-neighbour and equal-valued cases; the restrictive-wording ("requires") and deadline-pair tests are still open |
+
+**Threat model (stated plainly).** The guards in `validate_spec` and the lowering are keyword and number checks over a model-written spec. They are designed to stop accidental model errors, such as a discarded pending report, a missing cap or a mis-scoped override. Two review rounds showed that a spec written to satisfy the keywords without the substance can still get through; closing every such path with text heuristics is not realistic. Release claims must therefore be limited to behaviour observed on real model output, and the independent evaluator plus the Codex judge remain the backstop. A scan of 213 saved real specs after each round found only the known case_189 defect, which is the evidence for that boundary.
 
 ## Not yet verified
 - Iteration 10 judge completed on 2026-12-26 (quota returned): 546 PASS; 575 non-pass findings are wording about the deck credit (tracked); 505 objected that Florida has no ad-limit row, which contradicts the worked answers (53 funded pairs in the 37 samples have no ad-limit row), so it is a judge limitation and the judge policy now states the convention.

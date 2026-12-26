@@ -155,9 +155,11 @@ def bound_clears(request, spec, sec):
             low += row["numerator"]; high += row["numerator"]; den += row["denominator"]
         elif status == "pending" and row["numerator"] is None and row["denominator"] and row.get("settles_on") and row["report_id"] in stated:
             a = stated[row["report_id"]]
-            cited = any(s.get("source_type") == "request" and s.get("source_id") == request.get("case_id")
-                        and s.get("quote") and s["quote"] in question for s in a.get("sources", []))
-            text = question if cited else ""
+            quotes = [s["quote"] for s in a.get("sources", []) if s.get("source_type") == "request"
+                      and s.get("source_id") == request.get("case_id") and s.get("quote")]
+            sentences = [t for t in re.split(r"(?<=[.!?])\s+", question) if re.search(r"adjudicat|unresolved|cohort|denominator|reviewed", t, re.I)]
+            squash = lambda t: re.sub(r"\s+", " ", t.replace("’", "'").replace("“", '"').replace("”", '"')).strip().lower()
+            text = " ".join(sentences) if any(squash(q) in squash(t) or squash(t) in squash(q) for q in quotes for t in sentences) else ""
             if bound_problem(a["known_numerator"], a["max_additional"], row["denominator"], request["secondary_operator"], text):
                 return None
             low += a["known_numerator"]; high += a["known_numerator"] + a["max_additional"]; den += row["denominator"]

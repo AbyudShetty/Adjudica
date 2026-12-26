@@ -233,10 +233,12 @@ def relaxation_effects(model: CompiledModel, plan: Plan) -> dict[str, bool]:
     # every spend limit is tried, binding or not: a slack cap can still be what keeps an indivisible block out of the plan
     for row in [r for r in model.rows if r.op == "<=" and not r.row_id.startswith(("hold:", "block:", "excl:", "overlap:", "rate:"))]:
         rid = row.row_id
-        rows = [dataclasses.replace(r, rhs=big(r.rhs)) if r is row else r for r in model.rows]
+        lift = (lambda x: x * 1000 + Fraction(10 ** 6)) if rid.startswith("capacity:") else big   # outcome units are not dollars
+        rows = [dataclasses.replace(r, rhs=lift(r.rhs)) if r is row else r for r in model.rows]
         own_bound = rid.startswith(("adlimit:", "ub:"))   # only an ad limit is held twice; a scope cap or budget of equal value is a different limit
         cands = [dataclasses.replace(c, ub_usd=big(c.ub_usd)) if own_bound and c.var_id in row.coeffs and c.ub_usd == row.rhs else c for c in model.candidates]
-        out[rid] = key(solve(dataclasses.replace(model, rows=rows, candidates=cands))) != base
+        relaxed = dataclasses.replace(model, rows=rows, candidates=cands, **({"budget": big(model.budget)} if rid == "budget" else {}))
+        out[rid] = key(solve(relaxed)) != base
         if own_bound and len(row.coeffs) == 1:
             covered |= set(row.coeffs)
     spent = {(a["ad_id"], a["scope_id"]): a["amount"] for a in plan.allocations}

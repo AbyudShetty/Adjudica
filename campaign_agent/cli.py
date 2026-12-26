@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import sys
 import threading
@@ -70,6 +71,7 @@ def run_identity(args, reqs_file: str) -> dict:
     return {"provider": args.provider, "model": args.model or DEFAULT_MODEL.get(args.provider),
             "reasoning_effort": args.reasoning_effort if args.provider in {"codex-cli", "copilot-cli"} else None,
             "code_sha256": code_fingerprint(), "requests_file": reqs_file,
+            "route_sha256": hashlib.sha256((os.environ.get("ANTHROPIC_BASE_URL") or "").encode()).hexdigest()[:16],   # a different API route is a different run
             "prompt_fingerprints": {p.name: sha256_file(p) for p in sorted((CODE / "prompts").glob("*.md"))}}
 
 
@@ -102,7 +104,7 @@ def cmd_run(args) -> int:
         old = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
         prev = old.get("model_config", {}).get("identity")
         diff = sorted(k for k in ident if (prev or {}).get(k) != ident[k]) if prev is not None else ["identity missing from manifest"]
-        if old.get("case_ids") and set(old["case_ids"]) != {r.case_id for r in reqs}:
+        if set(old.get("case_ids") or []) != {r.case_id for r in reqs}:
             diff.append("case selection")   # a silent subset change would rewrite the CSV from a different case set
         if diff and not args.allow_identity_change:
             print(f"refusing to resume {run_id}: run identity differs ({', '.join(diff)}). Start a new run, or pass "
@@ -110,7 +112,8 @@ def cmd_run(args) -> int:
             return 2
         if diff:   # an accepted override leaves a run-level record the evaluator and reviewers can see
             with (run_dir / "identity_transitions.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": utc_now(), "differs": diff, "now": ident}) + chr(10))
+                f.write(json.dumps({"at": utc_now(), "differs": diff, "old": prev, "now": ident, "old_cases": old.get("case_ids"),
+                                    "now_cases": [r.case_id for r in reqs]}) + chr(10))
     if not (run_dir / "manifest.json").exists():
         prompts = {p.name: sha256_file(p) for p in sorted((CODE / "prompts").glob("*.md"))}
         man = RunManifest(run_id=run_id, created_at=utc_now(), input_fingerprints=inputs, prompt_fingerprints=prompts,
