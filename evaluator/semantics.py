@@ -26,7 +26,7 @@ TEST_PRICE = re.compile(r"\$" + AMOUNT + r"(?:\s+(?:of media\s+)?(?:for each|per
 TEST_FEE = re.compile(
     r"(?:one.time\s+\$" + AMOUNT + r"\s+(?:setup|fee)"
     r"|(?:setup(?: charge| fee)?|one.time fee)\s+(?:is\s+)?\$" + AMOUNT
-    + r"|\$" + AMOUNT + r"\s+(?:readout|setup)(?: (?:setup|charge|fee))?\s+once\b)", re.I
+    + r"|\$" + AMOUNT + r"\s+(?:for (?:the )?)?(?:readout|setup)(?: (?:setup|charge|fee))?\s+once\b)", re.I
 )
 # Cues for a REQUESTED (future) experiment. A completed/existing test, an "A/B report", a test drive or a test failure are not requests.
 _PAST = r"(?:completed|existing|finished|historical|past|prior|recorded)"

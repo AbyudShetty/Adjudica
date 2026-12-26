@@ -360,7 +360,7 @@ def codex_command(executable=None):
 
 class CodexProvider:
     name = "openai-codex-cli"
-    revision = "codex/1"
+    revision = "codex/2"   # 2: judge runs with hooks and plugins disabled; older receipts are not reused
 
     def __init__(self, argv, effort="low"):
         self.argv, self.effort = argv, effort

@@ -78,7 +78,7 @@ Allocations were identical across independent runs on 28 of 30 cases (iteration 
 Open before freeze: Codex independent release review (`docs/RELEASE_REVIEW_HANDOFF.md`; it must be run by a Codex session, not by this agent), then a coherent re-run of the 30-case set and 37 samples on the final code. No full benchmark has been run.
 
 ## Release review triage (Codex, 2026-12-26; `docs/release_review_findings.md`)
-The code was NOT ready to freeze. Status of each finding after this round (suite: 210 passed, 1 skipped). Nothing below has been re-validated live yet.
+The code was NOT ready to freeze. Status of each finding after this round (suite: 212 passed, 1 skipped). Nothing below has been re-validated live yet.
 
 | Finding | Status | What changed |
 |---|---|---|
@@ -94,10 +94,10 @@ The code was NOT ready to freeze. Status of each finding after this round (suite
 | F02 evaluator attribution relaxations | **open** | same-clause wrong-attribution cases pass; needs value-span binding |
 | F03 timestamp slack | fixed | slack follows the displayed precision; new test overshoots for real |
 | F04 resume identity | mostly fixed | dataset fingerprint joins the identity, a missing identity or a changed case selection refuses the resume, accepted overrides are recorded in `identity_transitions.jsonl`. The evaluator does not yet compare checkpoint provenance to the manifest (open) |
-| F05 telemetry | partly fixed | trace and ledger now carry the same attempt status (`rate_limited` is a flag). Usage is still lost on a timeout and the duplicate trace events in the sample run are not explained (open) |
+| F05 telemetry | partly fixed | trace and ledger now carry the same attempt status (`rate_limited` is a flag). Usage is still lost on a timeout (reported token and cost totals are therefore a lower bound) and the duplicate trace events in the sample run are not explained (open) |
 | F06 claims | fixed | the "no call failed" sentence, the "judged = verified-correct" sentence and the roadmap and README status were corrected. The sample run (`cf42405f`) has 11 error attempts; its replay is 37 FAIL on usage reconciliation |
-| C01 experiment cue / fee parsing | **open** | narrowed cue and the "$5 for the readout once" fee form need tests and parsing |
-| C02 relaxations lacking boundary tests | **open** | judge adapter flags are not part of the judge cache key; several rules need near-neighbour tests |
+| C01 experiment cue / fee parsing | partly fixed | the "$5 for the readout once" fee form is parsed and tested against a near neighbour. The narrowed experiment cue ("design an assignment plan for the next creative test") is still open |
+| C02 relaxations lacking boundary tests | partly fixed | the Codex judge adapter revision is bumped (`codex/2`) so receipts from before the hook/plugin isolation are not reused. Near-neighbour tests for the other relaxations are still open |
 
 Consequence: iterations 1-10 describe a revision that had these defects. Release evidence must be re-collected on one final revision.
 

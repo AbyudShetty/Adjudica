@@ -433,3 +433,15 @@ def test_timestamp_slack_matches_the_displayed_precision(example):
         return audit_creative(example, output, discover(example)).message
     assert "outside cited segments" not in message("00:03.0")      # tenth-second display: allowed
     assert "outside cited segments" in message("00:03.000")        # millisecond display: 49 ms past the edge is a real overshoot
+
+
+def test_separately_priced_readout_fee_is_parsed_and_not_confused_with_a_per_arm_price():
+    from evaluator.semantics import TEST_FEE, TEST_PRICE
+    q = "Price the test at $20 per arm and $5 for the readout once."
+    assert TEST_PRICE.search(q) and TEST_FEE.search(q)
+    assert not TEST_FEE.search("Price the test at $20 per arm and review it once.")
+
+
+def test_codex_judge_receipts_change_with_the_adapter_revision():
+    from evaluator.providers import CodexProvider
+    assert CodexProvider.revision != "codex/1"

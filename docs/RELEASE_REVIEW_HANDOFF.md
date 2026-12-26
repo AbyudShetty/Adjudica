@@ -45,7 +45,7 @@ See the table in `docs/VALIDATION_LOG.md`. In short: on the 30-case validation s
 ## 5. What I would like reviewed
 
 1. **Evaluator independence and strictness.** Read the diff of every evaluator file since `f3b1d25`. For each relaxation: is the new rule correct, is it tested in both directions, could it hide a real defect?
-2. **Test coverage.** `python -m pytest -q` (210 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
+2. **Test coverage.** `python -m pytest -q` (212 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
 3. **Fail-closed behaviour.** Find a path where a pending, retired, post-cutoff or unverified record can still reach an allocation. The `SUPERSESSION_CUE` guard is one such path; are there others (maturity flags, pooling exclusions, `exclude_from_pooling`)?
 4. **Sensitivity facts.** Construct a model where `relaxation_effects` gives a wrong answer.
 5. **Provider paths.** Anything in `llm.py` that could mix providers silently, lose usage records, or checkpoint a transport failure.
@@ -65,3 +65,10 @@ Validation runs listed in `docs/VALIDATION_LOG.md` are under `runs/` (gitignored
 ## 7. Reporting
 
 Write `docs/release_review_findings.md`: one entry per finding with severity (decision-affecting, factual, completeness), evidence (file, line, run, case), and a proposed fix. Say explicitly what you did not check.
+
+## 8. Second pass (after the first review's fixes)
+`docs/release_review_findings.md` is the first pass. Its triage and the fixes are in `docs/VALIDATION_LOG.md` ("Release review triage"). For the second pass:
+1. Re-attempt every first-pass reproduction (D01-D08 and F01, F03, F04) against the current code and say which still work.
+2. Attack the new guards: `count_bound_problem`/`bound_problem`, `CONTROL_CUE`/`EXCLUDE_CUE`, `uncovered_caps`, the booking gates, `covers` for all-unclear observations, the Codex/Copilot failed-turn rule, `_select_cap_versions`, `relaxation_effects`, and the resume-identity check in `campaign_agent/cli.py`. Look for both bypasses (spend still unlocked) and false holds (a legitimate case now blocked).
+3. Confirm or contest the items marked open (D03 evaluator side, D06 citation placement, F02, F05, C01 cue, C02 tests).
+Write `docs/release_review_findings_pass2.md` with the same format. Same hard rules as pass one.
