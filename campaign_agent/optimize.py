@@ -234,9 +234,10 @@ def relaxation_effects(model: CompiledModel, plan: Plan) -> dict[str, bool]:
         if row is None:
             continue
         rows = [dataclasses.replace(r, rhs=big(r.rhs)) if r is row else r for r in model.rows]
-        cands = [dataclasses.replace(c, ub_usd=big(c.ub_usd)) if c.var_id in row.coeffs and c.ub_usd == row.rhs else c for c in model.candidates]
+        own_bound = rid.startswith(("adlimit:", "ub:"))   # only an ad limit is held twice; a scope cap or budget of equal value is a different limit
+        cands = [dataclasses.replace(c, ub_usd=big(c.ub_usd)) if own_bound and c.var_id in row.coeffs and c.ub_usd == row.rhs else c for c in model.candidates]
         out[rid] = key(solve(dataclasses.replace(model, rows=rows, candidates=cands))) != base
-        if len(row.coeffs) == 1:
+        if own_bound and len(row.coeffs) == 1:
             covered |= set(row.coeffs)
     spent = {(a["ad_id"], a["scope_id"]): a["amount"] for a in plan.allocations}
     for c in model.candidates:

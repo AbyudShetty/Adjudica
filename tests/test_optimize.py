@@ -163,3 +163,14 @@ def test_relaxing_a_limit_lifts_its_row_and_its_variable_bound_together():
     effects = relaxation_effects(m, solve(m))
     assert effects["ub:x:A"] is True               # lifting only one of the two copies used to read as "no change"
     assert effects["budget"] is False and effects["scopecap:s"] is False
+
+
+def test_a_scope_cap_equal_to_an_ad_limit_is_not_lifted_with_it():
+    """case_546/575/505: scope cap and ad limit were both $72; lifting 'the scope cap' also lifted the ad limit and the prose claimed a change."""
+    cands = [div("A", 6, 80, market="s"), div("B", 5, 80, market="t")]
+    rows = [LinearRow("budget", {c.var_id: Fr(1) for c in cands}, "<=", Fr(100), "budget"),
+            LinearRow("scopecap:s", {"x:A": Fr(1)}, "<=", Fr(80), "s")]
+    m = CompiledModel("case_t", "max_confirmed_outcomes", "utilization_first", Fr(100), cands, rows, [], [], [], {})
+    effects = relaxation_effects(m, solve(m))
+    assert effects["scopecap:s"] is False          # A's own $80 limit still holds
+    assert effects["adlimit:A|s"] is False         # and the ad limit alone changes nothing while the equal scope cap holds

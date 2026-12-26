@@ -17,7 +17,8 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 | 6 | run-20261223T143544Z-77216784 | 12 (comparison-heavy) | 12 ok | 3 PASS, 7 PASS_WITH_WARNINGS, 2 not assessed | After narrowing fact sources to the right report kind. |
 | 7 | run-20261224T121043Z-d7bba575 | 4 (642, 643, 189, 386) | 4 ok | 2 PASS, 2 PASS_WITH_WARNINGS | After the bounded-cohort fix: case_642 now funds ad_191, case_643 (known 1 + at most 2 = 3%) correctly holds. |
 | 8 | run-20261224T121515Z-c6de7d9f | 4 (642, 643, 88, 409) | 4 ok | 4 PASS_WITH_WARNINGS | After the settlement-date source fix. |
-| 9 | run-20261224T121707Z-5457bc92 | 40 unseen (stride-sampled, pilot/iteration9.json) | 40 ok | 30 PASS, 9 PASS_WITH_WARNINGS, 1 FAIL (case_520: "its" after a sentence naming two ads; prompt rule added, no evaluator change) | First look at cases outside every earlier set; no decision error found by the deterministic evaluator. Not judged yet. |
+| 9 | run-20261224T121707Z-5457bc92 | 40 unseen (stride-sampled, pilot/iteration9.json) | 40 ok | 30 PASS, 9 PASS_WITH_WARNINGS, 1 FAIL (case_520: "its" after a sentence naming two ads; prompt rule added, no evaluator change) | First look at cases outside every earlier set; no decision error found by the deterministic evaluator. Judge: 180 pass, 55 fail, 5 not assessed over 40 cases (see below). |
+| 10 | run-20261224T132456Z-929228ac | 6 (546, 575, 505, 479, 355, 257) | 6 ok | 4 PASS, 2 PASS_WITH_WARNINGS | After the sensitivity fix. Judge covered 257, 355, 479 (505, 546, 575 hit the Codex usage limit: unjudged). |
 
 "Not assessed" cases 86 and 126 need the judge: delivered footage governs approval and the evaluator cannot verify optimality from records alone.
 
@@ -46,6 +47,7 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 | Evidence entry attached the October 26 settlement date of a pending audit to the outcome report (case_643) | agent | `pending_report_settles_on` cites only the report that settles on that date | `test_settlement_date_fact_cites_only_the_report_that_settles` |
 | Judge called $4.02 a rounding error for 112.70/28 = 4.025 | judge | policy text states the documented half-even convention (sample 82/16 -> 5.12); no code change | judge prompt |
 | `contracts/schemas/UsageRecord.schema.json` was stale (missing `reasoning_tokens`), found when regenerating schemas for the new spec fields | agent (tooling) | regenerated with `python -m campaign_agent.contracts` | schema check in the evaluator (`trace.integrity`) |
+| `relaxation_effects` treated any limit of equal value as the same limit: lifting a scope cap also lifted an equal ad limit, and a single-variable scope cap was counted as an ad-limit copy | agent | the variable bound is lifted only with rows named `adlimit:`/`ub:`; found while adjudicating "raising a scope cap would change the plan" findings (505, 546, 575) | `test_a_scope_cap_equal_to_an_ad_limit_is_not_lifted_with_it` |
 | Judge policy text said utilization-first for every divisible rollout | judge | text now says net-value and count objectives are primary-first | judge prompt |
 | Judge output contained notices from my memory plugin (cases 157 and 642) | judge | Codex judge runs with `--disable hooks --disable plugins` (saves about 2,900 input tokens per call) | `test_codex_judge_runs_without_user_hooks_or_plugins` |
 
@@ -65,7 +67,15 @@ Validation set: `pilot/iteration1.json` (30 cases: the 20-case stratified pilot 
 ## Repeatability (free, from checkpoints)
 Allocations were identical across independent runs on 28 of 30 cases (iteration 1 vs 3: 30/30; iteration 4 differs on case_157 and case_189). case_189 was the defect above. case_157 differs because iteration 4 held the whole budget, reading the placement requirement as needing first-order wording in the image; the iteration-1 judge had objected to funding ad_98 on a phone image alone, so this is evidence ambiguity, not an error.
 
+## Iteration 9 judge findings (40 unseen cases, adjudicated)
+- 55 non-pass checks: comparison_validity 17, test_and_deliverables 13, constraint_fidelity 9, report_authority 7, numeric_attribution 5, creative_and_footage 4. No case had a wrong allocation per the judge's own text, except wording around holds.
+- "Raising a scope cap would change the plan" (505, 546, 575): the plan does change for 546 (the second ad, with its own $72 limit, absorbs the leftover $38 under utilization-first), so the prose was right and the judge's objection is a judge limitation. The review did find the lifting flaw above, now fixed.
+- Featured-SKU or next-pickup conditions the brief mentions (155, 243, 342): completeness, tracked.
+- case_257 (both iteration 9 and 10): ad_63 excluded from one carousel image; the judge calls this too categorical and the hold itself supported. Classified as sparse-frame limitation; the plan is a hold either way. Open for the release review.
+- Dedup rule labelled non-material (491, 520), pooled-report wording (355, 479, 575): completeness/attribution wording, tracked.
+
 ## Not yet verified
-- Judge now covers iterations 1-7 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.
+- Codex usage window ran out again during iteration 10: cases 505, 546 and 575 unjudged.
+- Judge now covers iterations 1-7 and 9 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.
 - Independent Codex release review (`docs/RELEASE_REVIEW_HANDOFF.md`): not started.
 - A coherent release-candidate run on frozen code: not started.
