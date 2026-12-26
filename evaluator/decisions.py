@@ -115,27 +115,58 @@ def measurements(evidence, groups, spec=None):
     return results
 
 
+WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+
+
+def stated_integers(text):
+    out = {int(m) for m in re.findall(r"(?<![\w.,])\d+(?![\w,]|\.\d)", text)}
+    return out | {WORDS[w.lower()] for w in re.findall(r"\b(" + "|".join(WORDS) + r")\b", text, re.I)}
+
+
+def bound_problem(known, extra, den, operator, text):
+    """Independent re-derivation: the request text itself must state denominator, unresolved count, an adjudicated count
+    that completes the cohort, and the count already found. Model-authored reasons never count as proof."""
+    if operator != "<=" or not all(isinstance(x, int) and not isinstance(x, bool) for x in (known, extra, den)):
+        return "unsupported operator or count types"
+    if known < 0 or extra < 1 or known + extra > den:
+        return "counts do not fit the cohort"
+    nums = stated_integers(text)
+    if den not in nums or extra not in nums or not any(n + extra == den and n >= known for n in nums):
+        return "cohort structure not stated in the request"
+    if known not in nums and not (known == 0 and re.search(r"(?<![\w.])0(?![\w.])|\bzero\b", text, re.I)):
+        return "known count not stated in the request"
+    return None
+
+
 def bound_clears(request, spec, sec):
-    """True/False when every secondary report is final or a pending cohort with spec-stated counts (known + at most
-    max_additional more, fixed denominator) and the adverse end meets the limit; None when no such bound is used."""
+    """True/False when every secondary report is final or a genuinely pending cohort (no numerator, settlement date, fixed
+    denominator) whose bound is stated by the request text, with one review window throughout; None when no bound is used."""
     stated = {a["record_id"]: a for a in (spec or {}).get("assessments", [])
               if a.get("known_numerator") is not None and a.get("max_additional") is not None}
+    question = request.get("question", "")
     low = high = den = 0
+    windows = set()
     used = False
     for row, status in sec:
+        if row is None:
+            return None
+        windows.add(row["window_days"])
         if status == "confirmed":
             low += row["numerator"]; high += row["numerator"]; den += row["denominator"]
-        elif (status == "pending" and row["denominator"] and row["numerator"] is None and row["report_id"] in stated
-              and stated[row["report_id"]]["known_numerator"] + stated[row["report_id"]]["max_additional"] <= row["denominator"]):
+        elif status == "pending" and row["numerator"] is None and row["denominator"] and row.get("settles_on") and row["report_id"] in stated:
             a = stated[row["report_id"]]
+            cited = any(s.get("source_type") == "request" and s.get("source_id") == request.get("case_id")
+                        and s.get("quote") and s["quote"] in question for s in a.get("sources", []))
+            text = question if cited else ""
+            if bound_problem(a["known_numerator"], a["max_additional"], row["denominator"], request["secondary_operator"], text):
+                return None
             low += a["known_numerator"]; high += a["known_numerator"] + a["max_additional"]; den += row["denominator"]
             used = True
         else:
             return None
-    if not used or not den:
+    if not used or not den or len(windows) != 1:
         return None
-    adverse = high if request["secondary_operator"] == "<=" else low
-    return matches(request["secondary_operator"], Fraction(100 * adverse, den), number(request["secondary_limit_pct"]))
+    return matches(request["secondary_operator"], Fraction(100 * high, den), number(request["secondary_limit_pct"]))
 
 
 def combined_status(series):

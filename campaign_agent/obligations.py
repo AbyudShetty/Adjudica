@@ -151,6 +151,8 @@ def detect(ev: CaseEvidence) -> list[EvidenceObligation]:
 def covers(obs: dict, ob: EvidenceObligation) -> bool:
     if obs.get("ad_id") != ob.ad_id or obs.get("extraction_status") != "ok" or obs.get("observation_status") != "ok":
         return False
+    if ob.purpose == "eligibility" and obs.get("extraction_status") == "ok" and obs.get("features") is not None             and not any(f.get("present") in ("yes", "no") for f in obs["features"]):
+        return False   # an observation that answers every feature "unclear" establishes nothing; the pair stays held
     if ob.delivery_id and obs.get("delivery_id") != ob.delivery_id:
         return False
     if ob.window_ms and obs.get("requested_window_ms"):

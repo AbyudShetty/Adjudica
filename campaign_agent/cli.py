@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import sys
@@ -94,17 +95,23 @@ def cmd_run(args) -> int:
     run_dir = CODE / "runs" / run_id
     cases_dir, trace_dir = run_dir / "cases", CODE / "traces" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    ident = run_identity(args, FILES[args.requests])
+    inputs = {str(p.relative_to(DATASET_DIR.parent)).replace("\\", "/"): sha256_file(p)
+              for p in sorted(DATASET_DIR.rglob("*")) if p.is_file()}   # includes media assets (contracts/1.1)
+    ident = run_identity(args, FILES[args.requests]) | {"dataset_sha256": hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()}
     if (run_dir / "manifest.json").exists():
-        prev = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8")).get("model_config", {}).get("identity")
-        if prev is not None and prev != ident and not args.allow_identity_change:
-            diff = sorted(k for k in ident if prev.get(k) != ident[k])
+        old = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        prev = old.get("model_config", {}).get("identity")
+        diff = sorted(k for k in ident if (prev or {}).get(k) != ident[k]) if prev is not None else ["identity missing from manifest"]
+        if old.get("case_ids") and set(old["case_ids"]) != {r.case_id for r in reqs}:
+            diff.append("case selection")   # a silent subset change would rewrite the CSV from a different case set
+        if diff and not args.allow_identity_change:
             print(f"refusing to resume {run_id}: run identity differs ({', '.join(diff)}). Start a new run, or pass "
                   "--allow-identity-change to accept mixed provenance (each checkpoint records its own).", file=sys.stderr)
             return 2
+        if diff:   # an accepted override leaves a run-level record the evaluator and reviewers can see
+            with (run_dir / "identity_transitions.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": utc_now(), "differs": diff, "now": ident}) + chr(10))
     if not (run_dir / "manifest.json").exists():
-        inputs = {str(p.relative_to(DATASET_DIR.parent)).replace("\\", "/"): sha256_file(p)
-                  for p in sorted(DATASET_DIR.rglob("*")) if p.is_file()}   # includes media assets (contracts/1.1)
         prompts = {p.name: sha256_file(p) for p in sorted((CODE / "prompts").glob("*.md"))}
         man = RunManifest(run_id=run_id, created_at=utc_now(), input_fingerprints=inputs, prompt_fingerprints=prompts,
                           model_config={"provider": args.provider, "model": args.model or DEFAULT_MODEL.get(args.provider), "concurrency": args.concurrency,

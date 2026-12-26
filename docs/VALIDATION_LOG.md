@@ -77,6 +77,30 @@ Allocations were identical across independent runs on 28 of 30 cases (iteration 
 ## Status on 2026-12-26
 Open before freeze: Codex independent release review (`docs/RELEASE_REVIEW_HANDOFF.md`; it must be run by a Codex session, not by this agent), then a coherent re-run of the 30-case set and 37 samples on the final code. No full benchmark has been run.
 
+## Release review triage (Codex, 2026-12-26; `docs/release_review_findings.md`)
+The code was NOT ready to freeze. Status of each finding after this round (suite: 210 passed, 1 skipped). Nothing below has been re-validated live yet.
+
+| Finding | Status | What changed |
+|---|---|---|
+| D01 invented pending bound | fixed | `count_bound_problem` (agent) and `bound_problem` (evaluator, independent): the request text must state denominator, unresolved count, an adjudicated count completing the cohort and the known count; the model's reason is never proof; ceiling operators only; at least one unresolved member; case 643 mutation, role swap, negative counts tested |
+| D02 bound admissibility and windows | fixed | a bound needs a genuinely pending report (null numerator, settlement date, fixed denominator); the evaluator also requires one review window |
+| D03 authority and pooling bypass | fixed in the agent; evaluator side partial | the reason no longer counts as supersession proof; promoting an older report (`controlling`/`final`) or excluding a delivery needs support in the cited text (`CONTROL_CUE`, `EXCLUDE_CUE`); dashboard-placeholder records are never selected, as in the evaluator. The evaluator still trusts spec-supplied assessments for delivery exclusions (open) |
+| D04 hard constraint left as a warning | fixed | `uncovered_caps`: a cap amount stated in the request but absent from the spec holds the whole plan; scanned 211 saved specs, 0 false holds |
+| D05 bookings bypass checks | fixed | zero remaining capacity and per-placement rates (confirmed or projected basis) now gate booking components |
+| D06 inconclusive media unlocks spend | partly fixed | an observation whose features are all `unclear` (or empty) no longer satisfies an eligibility obligation. Citation placement is still checked loosely (`grounded` accepts any spec item): open |
+| D07 failed provider turn saved as ok | fixed | an explicit `turn.failed`, or a non-zero exit without `turn.completed`, is an error for Codex and Copilot, even after a valid message |
+| D08 inactive replacement removes a cap | fixed | supersession is resolved only among approved, published and effective versions |
+| F01 sensitivity | fixed | every spend-limit row is tried (binding or slack) with a lift large enough to admit any block; the prompt says an absent key is unknown |
+| F02 evaluator attribution relaxations | **open** | same-clause wrong-attribution cases pass; needs value-span binding |
+| F03 timestamp slack | fixed | slack follows the displayed precision; new test overshoots for real |
+| F04 resume identity | mostly fixed | dataset fingerprint joins the identity, a missing identity or a changed case selection refuses the resume, accepted overrides are recorded in `identity_transitions.jsonl`. The evaluator does not yet compare checkpoint provenance to the manifest (open) |
+| F05 telemetry | partly fixed | trace and ledger now carry the same attempt status (`rate_limited` is a flag). Usage is still lost on a timeout and the duplicate trace events in the sample run are not explained (open) |
+| F06 claims | fixed | the "no call failed" sentence, the "judged = verified-correct" sentence and the roadmap and README status were corrected. The sample run (`cf42405f`) has 11 error attempts; its replay is 37 FAIL on usage reconciliation |
+| C01 experiment cue / fee parsing | **open** | narrowed cue and the "$5 for the readout once" fee form need tests and parsing |
+| C02 relaxations lacking boundary tests | **open** | judge adapter flags are not part of the judge cache key; several rules need near-neighbour tests |
+
+Consequence: iterations 1-10 describe a revision that had these defects. Release evidence must be re-collected on one final revision.
+
 ## Not yet verified
 - Iteration 10 judge completed on 2026-12-26 (quota returned): 546 PASS; 575 non-pass findings are wording about the deck credit (tracked); 505 objected that Florida has no ad-limit row, which contradicts the worked answers (53 funded pairs in the 37 samples have no ad-limit row), so it is a judge limitation and the judge policy now states the convention.
 - Judge now covers iterations 1-7 and 9 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.

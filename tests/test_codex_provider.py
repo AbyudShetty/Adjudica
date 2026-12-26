@@ -75,3 +75,16 @@ def test_unsupported_model_is_a_plain_error(monkeypatch):
     with pytest.raises(ProviderUnavailable) as e:
         p.complete("s", [Message("x")], SCHEMA, role="smoke", case_id=None)
     assert "rate_limited" not in str(e.value)
+
+
+def test_a_failed_turn_after_a_valid_message_is_never_an_ok_result(monkeypatch):
+    """Review D07: schema-valid final JSON followed by turn.failed (connection dropped) was returned as ok."""
+    failed = {"type": "turn.failed", "error": {"message": "connection dropped"}}
+    p = provider(monkeypatch, [events(msg('{"n": 9}'), failed)] * 3, max_retries=1)
+    with pytest.raises(ProviderUnavailable):
+        p.complete("s", [Message("x")], SCHEMA, role="smoke", case_id=None)
+    seq = [types.SimpleNamespace(stdout=events(msg('{"n": 9}')), stderr="boom", returncode=1)] * 3   # exit 1, no turn.completed
+    monkeypatch.setattr(llm.subprocess, "run", lambda *a, **k: seq[0])
+    q = CodexCLIProvider(gate=RateGate(0), exe="codex-fake", rate_limit_backoff_s=0.01, max_rate_limit_wait_s=0.1, max_retries=1)
+    with pytest.raises(ProviderUnavailable):
+        q.complete("s", [Message("x")], SCHEMA, role="smoke", case_id=None)

@@ -45,7 +45,7 @@ See the table in `docs/VALIDATION_LOG.md`. In short: on the 30-case validation s
 ## 5. What I would like reviewed
 
 1. **Evaluator independence and strictness.** Read the diff of every evaluator file since `f3b1d25`. For each relaxation: is the new rule correct, is it tested in both directions, could it hide a real defect?
-2. **Test coverage.** `python -m pytest -q` (200 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
+2. **Test coverage.** `python -m pytest -q` (210 tests). Which behaviour is covered only by live runs? Which of the new tests pass vacuously (an earlier one did, when its clause named two arms)?
 3. **Fail-closed behaviour.** Find a path where a pending, retired, post-cutoff or unverified record can still reach an allocation. The `SUPERSESSION_CUE` guard is one such path; are there others (maturity flags, pooling exclusions, `exclude_from_pooling`)?
 4. **Sensitivity facts.** Construct a model where `relaxation_effects` gives a wrong answer.
 5. **Provider paths.** Anything in `llm.py` that could mix providers silently, lose usage records, or checkpoint a transport failure.

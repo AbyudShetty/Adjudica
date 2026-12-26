@@ -329,7 +329,8 @@ def audit_creative(evidence, row, requirements):
             delivery_ids = {r["delivery_id"] for r in evidence.records[ref]}
             segments = [s for s in evidence.tables["video_segments"] if s["delivery_id"] in delivery_ids
                         and (s["segment_report_id"] == ref or s["segment_report_id"] in cited)]
-            slack = 999 if not re.search(r":\d{2}\.\d", snippet) else 50   # a displayed 0.1 s window is rounded by up to 50 ms
+            places = [len(f) for f in re.findall(r":\d{2}\.(\d+)", snippet)]
+            slack = 999 if not places else 0 if min(places) >= 3 else 5 * 10 ** (2 - min(places))   # half a displayed unit: 50 ms for tenths, 5 ms for hundredths
             if any(not any(s["segment_start_ms"] - slack <= t <= s["segment_end_ms"] + slack
                            for s in segments) for t in times):
                 problems.append(f"creative timestamp lies outside cited segments for {ref}")

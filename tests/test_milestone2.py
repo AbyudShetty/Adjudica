@@ -594,16 +594,50 @@ def test_a_count_bound_must_be_stated_in_the_cited_text_and_fit_the_cohort(tmp_p
     assert any(r.check_id == "fidelity.bound.secondary-report_1" for r in validate_spec(_bound_spec(), other) if r.status == "fail")
 
 
-def test_evaluator_applies_the_same_bound_independently(tmp_path):
+def test_evaluator_applies_the_same_bound_independently():
     from evaluator.decisions import bound_clears
-    request = {"secondary_operator": "<=", "secondary_limit_pct": "10"}
-    row = {"report_id": "secondary-report_1", "numerator": None, "denominator": 100}
-    spec = {"assessments": [{"record_id": "secondary-report_1", "known_numerator": 3, "max_additional": 5}]}
-    assert bound_clears(request, spec, [(row, "pending")]) is True
-    spec["assessments"][0]["max_additional"] = 8
-    assert bound_clears(request, spec, [(row, "pending")]) is False
-    assert bound_clears(request, {}, [(row, "pending")]) is None
-    assert bound_clears({"secondary_operator": ">=", "secondary_limit_pct": "10"}, {"assessments": [dict(spec["assessments"][0], max_additional=8)]}, [(row, "pending")]) is False
+    q = {"case_id": "case_900", "question": BOUND_Q, "secondary_operator": "<=", "secondary_limit_pct": "10"}
+    row = {"report_id": "r1", "numerator": None, "denominator": 100, "window_days": 3, "settles_on": "2026-05-20"}
+    quote = {"source_type": "request", "source_id": "case_900", "quote": BOUND_Q}
+
+    def run(known=3, extra=5, request=q, rows=None, sources=(quote,), reason=""):
+        spec = {"assessments": [{"record_id": "r1", "known_numerator": known, "max_additional": extra, "reason": reason, "sources": list(sources)}]}
+        return bound_clears(request, spec, rows or [(row, "pending")])
+    assert run() is True and run(known=3, extra=8) is None            # 8 unresolved is not what the text states
+    assert run(known=0, extra=0, reason="0 known, 0 additional, denominator 100") is None   # the case 643 mutation: invented counts, reason as proof
+    assert run(known=5, extra=3) is None and run(known=0, extra=5) is None and run(known=-1, extra=5) is None   # swapped roles, wrong known, negative
+    assert run(request=q | {"secondary_operator": ">="}) is None                               # floors never use a bound
+    assert run(rows=[(dict(row, settles_on=None), "pending")]) is None                          # not genuinely pending
+    assert run(rows=[(row, "pending"), (dict(row, report_id="r2", numerator=1, window_days=7), "confirmed")]) is None   # mixed windows
+    assert run(sources=[dict(quote, quote="not in the request")]) is None
+    assert bound_clears(q, {}, [(row, "pending")]) is None
+
+
+def test_the_agent_rejects_invented_pending_bounds(tmp_path):
+    from campaign_agent.spec import EvidenceAssessment
+
+    base = _bound_ev(tmp_path)
+
+    def problems(known, extra, reason="", sources=None, ev=None):
+        ev = ev or base
+        a = EvidenceAssessment(record_id="secondary-report_1", known_numerator=known, max_additional=extra, reason=reason, sources=sources or [rq(BOUND_Q)])
+        return {r.check_id for r in validate_spec(DecisionSpec(case_id="case_900", assessments=[a]), ev) if r.status == "fail"}
+    bad = "fidelity.bound.secondary-report_1"
+    assert bad not in problems(3, 5)
+    assert bad in problems(0, 0, reason="0 known, 0 additional, denominator 100")      # invented counts
+    assert bad in problems(5, 3) and bad in problems(0, 5) and bad in problems(-1, 5)    # roles swapped, wrong known, negative
+    assert bad in problems(3, 5, sources=[SourceRef(source_type="request", source_id="case_900", field="question", quote="not in the request")])
+    t = synth.base_tables()
+    t["secondary_reports"][0] = synth.secondary("secondary-report_1", "delivery_1", None, 100)      # no settlement date: unavailable, not pending
+    assert bad in problems(3, 5, ev=_ev(tmp_path / "y", t, question=BOUND_Q))
+    floor = _ev(tmp_path / "z", _bound_tables(), question=BOUND_Q, secondary_operator=">=")
+    assert bad in problems(3, 5, ev=floor)
+
+
+def _bound_tables():
+    t = synth.base_tables()
+    t["secondary_reports"][0] = synth.secondary("secondary-report_1", "delivery_1", None, 100, settles="2026-05-20")
+    return t
 
 
 def test_settlement_date_fact_cites_only_the_report_that_settles(tmp_path):
@@ -613,3 +647,83 @@ def test_settlement_date_fact_cites_only_the_report_that_settles(tmp_path):
     facts, _ = build_facts(ev, spec, model, solve(model), {}, [])
     row = next(r for r in facts.rows if r["statistic"] == "pending_report_settles_on" and r["entity"]["ad_id"] == "ad_1")
     assert row["sources"] == ["secondary-report_1"]
+
+
+def test_authority_overrides_and_exclusions_need_support_in_the_quoted_text(tmp_path):
+    """Review D03: the model's own reason is not proof; promoting an older report or excluding a delivery needs cited support."""
+    from campaign_agent.spec import EvidenceAssessment
+    t = synth.base_tables()
+    t["secondary_reports"] += [synth.secondary("secondary-report_97", "delivery_1", 2, 50, on="2026-05-05"),
+                               synth.secondary("secondary-report_98", "delivery_1", None, None, on="2026-05-06", settles="2026-05-10")]
+    ev = _ev(tmp_path, t, question="Use the latest report. The Spanish and English arms used the same video.")
+
+    def failed(rid, quote, **kw):
+        a = EvidenceAssessment(record_id=rid, reason=kw.pop("reason", "because"), sources=[rq(quote)], **kw)
+        return f"fidelity.assessment.{rid}" in {r.check_id for r in validate_spec(DecisionSpec(case_id="case_900", assessments=[a]), ev) if r.status == "fail"}
+    assert failed("secondary-report_98", "Use the latest report.", authority="not_authoritative", reason="This audit was withdrawn")   # reason alone
+    assert failed("secondary-report_97", "Use the latest report.", authority="controlling", maturity="final")                          # promote the older one
+    assert failed("delivery_1", "The Spanish and English arms used the same video.", exclude_from_pooling=True)                       # unrelated quote
+    assert not failed("delivery_1", "Use the latest report.", exclude_from_pooling=False)
+
+
+def test_inactive_replacement_caps_do_not_remove_the_live_cap():
+    from campaign_agent.spec import SpendCap, _select_cap_versions
+    live = SpendCap(id="cap_a", group="g", selector=Selector(), bound_usd="135", approval="approved", published_on="2026-05-01", effective_on="2026-05-01",
+                    sources=[SourceRef(source_type="request", source_id="c", field="question", quote="q")])
+    for kw in (dict(approval="unapproved"), dict(effective_on="2027-01-01")):
+        repl = live.model_copy(update=dict(id="cap_b", supersedes=["cap_a"]) | kw)
+        assert [c.id for c in _select_cap_versions([live, repl], "2026-05-19", [])] == ["cap_a"]
+
+
+def test_a_stated_cap_that_never_reached_the_spec_is_reported(tmp_path):
+    """Review D04 (case 333): an empty spec left the shared $135 cap unencoded; the plan then funded up to the budget."""
+    from campaign_agent.spec import SpendCap, uncovered_caps
+    ev = _ev(tmp_path, question="The shared cap covers ad_1 and ad_2 together. The shared cap effective on 2026-05-18 is $85.", budget_usd="100")
+    assert [u["amount"] for u in uncovered_caps(DecisionSpec(case_id="case_900"), ev)] == ["$85"]
+    cap = SpendCap(id="c1", group="g", selector=Selector(), bound_usd="85", sources=[rq("The shared cap effective on 2026-05-18 is $85.")])
+    assert uncovered_caps(DecisionSpec(case_id="case_900", spend_caps=[cap]), ev) == []
+
+
+def test_bookings_obey_zero_capacity_and_per_placement_rate_gates(tmp_path):
+    """Review D05: the booking form skipped checks a divisible placement gets."""
+    t = synth.base_tables()
+    t["ad_limits"] = [synth.limit("ad-limit_1", "scope_1", "ad_1", 60.0, capacity=0)]
+    ev = _ev(tmp_path, t, question="Book the $50 block on ad_1.")
+    b = BookingOption(id="B1", ad_id="ad_1", scope_id="scope_1", price_usd="50", projection="floor_hist_rate", sources=[rq("Book the $50 block on ad_1.")])
+    held = compile_spec(DecisionSpec(case_id="case_900", mode="bookings_only", bookings=[b]), ev)
+    assert not held.candidates and any("zero remaining capacity" in w for g in held.gate_log for w in g.get("why", []))
+    ok = ev  # without the zero-capacity limit the same booking is funded
+    t2 = synth.base_tables()
+    ev2 = _ev(tmp_path / "ok", t2, question="Book the $50 block on ad_1.")
+    assert compile_spec(DecisionSpec(case_id="case_900", mode="bookings_only", bookings=[b]), ev2).candidates
+    floor = RateConstraint(id="r1", aggregation="per_placement", operator="<=", limit_pct="2", basis="projected", selector=Selector(),
+                           sources=[rq("Book the $50 block on ad_1.")])   # projected 1/20 history = 5% > 2%
+    gated = compile_spec(DecisionSpec(case_id="case_900", mode="bookings_only", bookings=[b], rate_constraints=[floor]), ev2)
+    assert not gated.candidates
+
+
+def test_an_all_unclear_observation_does_not_satisfy_an_eligibility_obligation(tmp_path):
+    """Review D06: an observed window says where the model looked, not what the placement requires."""
+    ob = EvidenceObligation(id="ob1", purpose="eligibility", ad_id="ad_1", scope_id="scope_1", delivery_id="delivery_1", window_ms=None,
+                            question="q", trigger={})
+    seen = {"ad_id": "ad_1", "delivery_id": "delivery_1", "extraction_status": "ok", "observation_status": "ok"}
+    assert not covers(seen | {"features": [{"feature": "rider cue", "present": "unclear"}]}, ob)
+    assert not covers(seen | {"features": []}, ob)
+    assert covers(seen | {"features": [{"feature": "rider cue", "present": "no"}]}, ob)      # a definite "no" is an answer (the pair is then excluded)
+    assert covers(seen | {"features": [{"feature": "a", "present": "unclear"}, {"feature": "b", "present": "yes"}]}, ob)
+
+
+def test_resume_refuses_a_changed_case_selection_and_records_accepted_overrides(tmp_path, monkeypatch):
+    """Review F04: a silent subset change must not reuse a run directory; an accepted override leaves a run-level record."""
+    import argparse
+    import campaign_agent.cli as m
+    monkeypatch.setattr(m, "CODE", tmp_path)
+    base = dict(requests="sample", provider="none", allow_text_only=False, allow_scored=False, cases="case_01,case_02", cases_file=None,
+                resume=None, allow_identity_change=False, worker_label=None, finalize=False, concurrency=1, model=None, reasoning_effort="medium",
+                timeout=60, min_interval=0, rate_limit_backoff=1, max_rate_limit_wait=1, dev_cache=False, limit=1)
+    m.cmd_run(argparse.Namespace(**base))
+    run_id = next((tmp_path / "runs").iterdir()).name
+    assert m.cmd_run(argparse.Namespace(**(base | {"resume": run_id, "cases": "case_01"}))) == 2          # different case list
+    assert not (tmp_path / "runs" / run_id / "identity_transitions.jsonl").exists()
+    m.cmd_run(argparse.Namespace(**(base | {"resume": run_id, "cases": "case_01", "allow_identity_change": True})))
+    assert "case selection" in (tmp_path / "runs" / run_id / "identity_transitions.jsonl").read_text(encoding="utf-8")

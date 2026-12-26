@@ -154,6 +154,9 @@ class ExclusiveGroup(_M):
     sources: list[SourceRef] = Field(min_length=1)
 
 
+CONTROL_CUE = re.compile(r"controls?\b|controlling|signed|replac|supersed|authoritative|reconcil|final(?:ized)? (?:report|audit|count|review)|settled", re.I)
+EXCLUDE_CUE = re.compile(r"invalid|refill|leak|contaminat|duplicate|overlap|exclu|not comparable|incompatible|placeholder|retired|void|withdrawn|ineligible|"
+                         r"not part|different (?:cohort|audience|window|population)|planning attribution|re-?assign", re.I)
 SUPERSESSION_CUE = re.compile(r"supersed|replac|placeholder|retired|withdrawn|void|invalid|not (?:approved|valid)|correct(?:ed|ion)|restat", re.I)
 
 
@@ -233,6 +236,25 @@ NUMWORD = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.I)
 def _nums(s: str) -> set[Fraction]:
     """Numbers stated in text: digits and spelled-out counts ("two days")."""
     return {F(m.replace(",", "")) for m in NUM.findall(s)} | {NUMBER_WORDS[w.lower()] for w in NUMWORD.findall(s)}
+
+
+def count_bound_problem(known: int, extra: int, den: int, operator: str, text: str) -> Optional[str]:
+    """Why a stated pending-cohort bound cannot be trusted, or None. The request text must state the structure itself:
+    adjudicated members, `extra` unresolved members and the fixed denominator (adjudicated + unresolved = denominator),
+    and the count already found. Mirrored independently in evaluator/decisions.py."""
+    if operator != "<=":
+        return "a pending-cohort bound is used only for a ceiling limit"
+    if known < 0 or extra < 1 or known + extra > den:
+        return "counts must be non-negative, at least one unresolved member, and fit the cohort"
+    nums = {int(n) for n in _nums(text) if n.denominator == 1}
+    zero_literal = bool(re.search(r"(?<![\w.])0(?![\w.])|\bzero\b", text, re.I))
+    if den not in nums or extra not in nums:
+        return f"denominator {den} and unresolved count {extra} must both be stated in the quoted request text"
+    if not any(n + extra == den and n >= known for n in nums):
+        return "the quoted text must state an adjudicated count that, with the unresolved count, equals the denominator"
+    if known not in nums and not (known == 0 and zero_literal):
+        return f"the count already found ({known}) is not stated in the quoted request text"
+    return None
 
 
 def source_text(ev: CaseEvidence, ref: SourceRef, media_obs: dict[str, dict] | None = None) -> Optional[str]:
@@ -355,24 +377,38 @@ def validate_spec(spec: DecisionSpec, ev: CaseEvidence, media_obs: dict | None =
                 res(f"fidelity.assessment.{a.record_id}", "high", False,
                     f"{a.authority} on {a.record_id} but no other visible report in its series; use maturity, not authority")
             elif rec["reported_on"] >= max(r["reported_on"] for r in others):   # discarding the NEWEST report is how a pending value gets ignored
-                cited = " ".join([a.reason] + [r.quote or "" for r in a.sources] + [str(rec.get("measurement_definition") or "")])
+                cited = " ".join([r.quote or "" for r in a.sources] + [str(rec.get("measurement_definition") or "")])   # never the model's own reason
                 if not SUPERSESSION_CUE.search(cited):
                     res(f"fidelity.assessment.{a.record_id}", "high", False,
                         f"{a.authority} on {a.record_id}, the latest report of its series, without a cited reason it was replaced, withdrawn or a placeholder. "
                         "A pending latest report is not discarded: the pair stays pending and is deferred or gated as the request says")
+    delivery_ids = {d["delivery_id"] for d in ev.deliveries.values()}
+    for a in spec.assessments:
+        quoted = " ".join(r.quote or "" for r in a.sources)
+        rec_row = reports.get(a.record_id)
+        if rec_row and (a.authority == "controlling" or a.maturity == "final"):
+            rec, kind, series = rec_row
+            pool = ev.outcome_reports if kind == "outcome" else ev.secondary_reports
+            col = "event" if kind == "outcome" else "metric"
+            newer = [r for r in pool if r["delivery_id"] == rec["delivery_id"] and r[col] == series and r["reported_on"] > rec["reported_on"]]
+            if newer and not CONTROL_CUE.search(quoted + " " + str(rec.get("measurement_definition") or "")):
+                res(f"fidelity.assessment.{a.record_id}", "high", False,
+                    f"{a.record_id} is marked {a.authority or a.maturity} although a newer report exists; the cited text must say it controls, replaces or settles the series")
+        if a.exclude_from_pooling and a.record_id in delivery_ids and not EXCLUDE_CUE.search(quoted):
+            res(f"fidelity.assessment.{a.record_id}", "high", False,
+                "excluding a delivery needs cited text that says why it is invalid, overlapping, a placeholder or not comparable")
     for a in spec.assessments:
         if a.known_numerator is None and a.max_additional is None:
             continue
         rec = next((r for r in ev.secondary_reports if r["report_id"] == a.record_id), None)
+        cited = any(r.source_type == "request" and r.source_id == ev.request.case_id and r.quote and r.quote in ev.request.question
+                    for r in a.sources)
+        req_text = ev.request.question if cited else ""   # the request's own words (a verbatim quote must be cited); never the model's reason
         bad = ("known_numerator and max_additional must both be given" if (a.known_numerator is None) != (a.max_additional is None)
                else "a count bound applies only to a visible secondary report" if rec is None
-               else "a count bound applies only to a pending report with no recorded numerator" if rec["numerator"] is not None or not rec["denominator"]
-               else "counts must be non-negative and fit the cohort" if min(a.known_numerator or 0, a.max_additional or 0) < 0
-               or (a.known_numerator or 0) + (a.max_additional or 0) > rec["denominator"] else None)
-        if bad is None:
-            q = _quotes(a.sources) + " " + a.reason
-            missing = [n for n in (a.known_numerator, a.max_additional, rec["denominator"]) if Fraction(n) not in _nums(q) and not (n == 0 and re.search(r"\bno\b|\bzero\b", q, re.I))]
-            bad = f"count bound not stated in the cited text: {missing}" if missing else None
+               else "a count bound applies only to a genuinely pending report (no numerator, a settlement date, a fixed denominator)"
+               if rec["numerator"] is not None or not rec["denominator"] or not rec["settles_on"]
+               else count_bound_problem(a.known_numerator, a.max_additional, rec["denominator"], ev.request.secondary_operator, req_text))
         if bad:
             res(f"fidelity.bound.{a.record_id}", "high", False, bad)
     opt_ids = {b.id for b in spec.bookings}
@@ -489,6 +525,23 @@ def coverage_gaps(spec: DecisionSpec, ev: CaseEvidence) -> list[dict]:
     return gaps
 
 
+def uncovered_caps(spec: DecisionSpec, ev: CaseEvidence) -> list[dict]:
+    """Dollar amounts the request states for a cap or ceiling that neither a typed spend cap, a cited quote nor a database
+    limit in force accounts for. A hard constraint that never reached the spec must hold the plan, not pass as a warning."""
+    budget = F(ev.request.budget_usd)
+    known = {F(c.bound_usd) for c in spec.spend_caps}
+    known |= {F(s["max_spend_usd"]) for s in ev.scopes.values() if s["max_spend_usd"] is not None}
+    known |= {F(l["max_spend_usd"]) for l in ev.ad_limits if l["max_spend_usd"] is not None}
+    cited = _norm(" ".join(r.quote or "" for r in _all_refs(spec) if r is not None))
+    out = []
+    for m in re.finditer(r"[^.!?]*\b(?:cap|ceiling|at most|no more than|not to exceed)\b[^.!?]*", ev.request.question, re.I):
+        for a in re.finditer(r"\$(\d[\d,]*(?:\.\d+)?)", m.group(0)):
+            v = F(a.group(1).replace(",", ""))
+            if v != budget and v not in known and _norm(a.group(0)) not in cited:
+                out.append({"amount": a.group(0), "sentence": m.group(0).strip()})
+    return out
+
+
 def _all_refs(spec: DecisionSpec) -> list[SourceRef]:
     refs: list[SourceRef] = list(spec.objective.sources)
     for coll in (spec.obligations, spec.spend_caps, spec.prohibitions, spec.min_evidence, spec.rate_constraints, spec.terms,
@@ -566,9 +619,10 @@ def _select_cap_versions(caps: list[SpendCap], as_of: str, log: list[dict]) -> l
     chosen = []
     for g in sorted({c.group for c in caps}):
         vs = [c for c in caps if c.group == g]
-        superseded = {s for c in vs for s in c.supersedes}
-        live = [c for c in vs if c.id not in superseded and c.approval == "approved"
-                and (c.published_on or "0000") <= as_of and (c.effective_on or c.published_on or "0000") <= as_of]
+        active = [c for c in vs if c.approval == "approved" and (c.published_on or "0000") <= as_of
+                  and (c.effective_on or c.published_on or "0000") <= as_of]
+        superseded = {s for c in active for s in c.supersedes}   # a draft or future replacement removes nothing
+        live = [c for c in active if c.id not in superseded]
         for c in vs:
             if c not in live:
                 log.append({"cap": c.id, "group": g, "status": "inactive", "why": "superseded/unapproved/not effective at cutoff"})
@@ -633,7 +687,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
         for k in _expand(ev, p.selector, pairs):
             prohibited[k] = p.id
     request_gate_default = not any(r.replaces_request_default for r in spec.rate_constraints)
-    per_place_rates = [(r.operator, F(r.limit_pct), _expand(ev, r.selector, pairs), r.id)
+    per_place_rates = [(r.operator, F(r.limit_pct), _expand(ev, r.selector, pairs + [(p.ad_id, p.scope_id) for b in spec.bookings for p in b.parts()]), r.id, r.basis)
                        for r in spec.rate_constraints if r.aggregation == "per_placement"]
 
     for (a, s) in (pairs if spec.mode != "bookings_only" else []):
@@ -642,7 +696,7 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
             why.append(f"primary {m.primary_status} (outcomes={m.outcomes})")
         if request_gate_default and not m.clears_secondary:
             why.append(f"secondary {m.secondary_status} meets_limit={m.meets_limit}")
-        for op, lim, sel, rid in per_place_rates:
+        for op, lim, sel, rid, _basis in per_place_rates:
             if (a, s) in sel and not (m.secondary_status == "confirmed" and m.secondary_pct is not None and compare(m.secondary_pct, op, lim)):
                 why.append(f"rate gate {rid} not met")
         for me in spec.min_evidence:
@@ -699,6 +753,18 @@ def compile_spec(spec: DecisionSpec, ev: CaseEvidence) -> CompiledModel:
                 why.append(f"{pa}/{ps_} blocked by unresolved obligation")
             if request_gate_default and not m.clears_secondary:
                 why.append(f"{pa}/{ps_} secondary {m.secondary_status} meets_limit={m.meets_limit}")
+            part_lim = effective_limit([l for l in ev.ad_limits if l["scope_id"] == ps_ and l["ad_id"] == pa], as_of)
+            if part_lim is not None and part_lim["remaining_capacity"] == 0:   # same hold a divisible placement gets
+                why.append(f"{pa}/{ps_} zero remaining capacity {part_lim['limit_id']}")
+            for op, lim, sel, rid, basis in per_place_rates:
+                if (pa, ps_) not in sel:
+                    continue
+                if basis == "projected":
+                    ok = num is not None and den is not None and F(den) > 0 and compare(Fraction(F(num) * 100) / F(den), op, lim)
+                else:
+                    ok = m.secondary_status == "confirmed" and m.secondary_pct is not None and compare(m.secondary_pct, op, lim)
+                if not ok:
+                    why.append(f"{pa}/{ps_} rate gate {rid} not met or unverifiable")
             for me in spec.min_evidence:
                 if (pa, ps_) in _expand(ev, me.selector, pairs) and pa not in me.exempt_ad_ids and (m.outcomes or 0) < me.min_confirmed_outcomes:
                     why.append(f"min evidence {me.id} for {pa}/{ps_}")

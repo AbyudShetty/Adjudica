@@ -20,7 +20,7 @@ from campaign_agent.media import inspect_media
 from campaign_agent.metrics import run_calculator
 from campaign_agent.optimize import solve
 from campaign_agent.output import metric_row
-from campaign_agent.spec import DecisionSpec, Obligation, Selector, compile_spec, coverage_gaps, validate_spec
+from campaign_agent.spec import DecisionSpec, Obligation, Selector, compile_spec, coverage_gaps, uncovered_caps, validate_spec
 from campaign_agent.trace import Tracer, llm_event
 
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
@@ -310,6 +310,14 @@ def interpret(ev: CaseEvidence, provider: Provider, tracer: Tracer, media_dir: P
     else:
         failures = [r for r in results if r.status == "fail" and r.severity in ("critical", "high")]
         spec = harden(spec, failures)
+        missing = uncovered_caps(spec, ev)
+        if missing:   # a stated cap that never reached the spec: hold the whole plan (scope cannot be established)
+            spec = spec.model_copy(update={"obligations": spec.obligations + [Obligation(
+                id="unresolved:uncovered_cap", summary="the request states a cap the spec does not encode: " + "; ".join(m["amount"] for m in missing),
+                kind="hard_constraint", materiality="material", resolution="missing_evidence", reason="cap stated in the request is not in the spec",
+                affects=None, sources=[SourceRef(source_type="request", source_id=case_id, field="question")])]})
+            results.append(ValidationResult(check_id="coverage.uncovered_cap", severity="high", status="fail",
+                                            message="request cap not encoded: " + "; ".join(m["sentence"][:120] for m in missing)))
         for g in coverage_gaps(spec, ev):   # recall aid only: surfaced, not silently dropped
             results.append(ValidationResult(check_id=f"coverage.{g['kind']}.{g['start']}", severity="medium", status="warn",
                                             message=f"request phrase not cited: {g['text']!r}"))

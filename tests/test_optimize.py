@@ -174,3 +174,17 @@ def test_a_scope_cap_equal_to_an_ad_limit_is_not_lifted_with_it():
     effects = relaxation_effects(m, solve(m))
     assert effects["scopecap:s"] is False          # A's own $80 limit still holds
     assert effects["adlimit:A|s"] is False         # and the ad limit alone changes nothing while the equal scope cap holds
+
+
+def test_relaxation_sees_large_blocks_and_slack_caps():
+    """Review F01: a $100 lift could not admit a $2,001 block, and a slack cap that excludes a block was never tried."""
+    a, b = div("A", 1, 100), blk("B", 2001, 3000)
+    rows = [LinearRow("budget", {"x:A": Fr(1), "y:B": Fr(2001)}, "<=", Fr(2500), "budget"),
+            LinearRow("cap:shared", {"x:A": Fr(1), "y:B": Fr(2001)}, "<=", Fr(100), "shared")]
+    m = CompiledModel("case_t", "max_confirmed_outcomes", "utilization_first", Fr(2500), [a, b], rows, [], [], [], {})
+    plan = solve(m)
+    assert alloc(plan) == {"x:A": Fr(100)}
+    assert relaxation_effects(m, plan)["cap:shared"] is True
+    slack = CompiledModel("case_t", "max_confirmed_outcomes", "utilization_first", Fr(2500), [a, b],
+                          rows[:1] + [LinearRow("cap:blockonly", {"y:B": Fr(2001)}, "<=", Fr(100), "blockonly")], [], [], [], {})
+    assert relaxation_effects(slack, solve(slack))["cap:blockonly"] is True

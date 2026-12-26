@@ -417,3 +417,19 @@ def test_displayed_tenth_of_a_second_window_may_round_past_the_segment_edge(exam
     assert "outside cited segments" not in audit_creative(example, output, discover(example)).message
     output["creative_recommendations_json"][0]["reference"] = f"{shown(seg['segment_start_ms'])}–{shown(end + 500)}"
     assert "outside cited segments" in audit_creative(example, output, discover(example)).message
+
+
+def test_timestamp_slack_matches_the_displayed_precision(example):
+    """Review F03: a millisecond reference gets no tenth-of-a-second allowance, and the tenth-second test now really overshoots."""
+    seg = example.tables["video_segments"][0]
+    seg["segment_end_ms"] = 2951                      # a tenth-second display of 3.0 s overshoots by 49 ms
+    ad = next(d["ad_id"] for d in example.tables["deliveries"] if d["delivery_id"] == seg["delivery_id"])
+    start = f"{int(seg['segment_start_ms'] // 60000):02d}:{(seg['segment_start_ms'] % 60000) / 1000:06.3f}"
+
+    def message(end_text):
+        output = sample_row()
+        output["creative_recommendations_json"] = [{"ad_variant_id": ad, "element": "Video", "proposed_change": "Keep it.",
+                                                    "source_id": seg["segment_report_id"], "reference": f"{start if end_text.endswith('000') else start[:-2]}–{end_text}"}]
+        return audit_creative(example, output, discover(example)).message
+    assert "outside cited segments" not in message("00:03.0")      # tenth-second display: allowed
+    assert "outside cited segments" in message("00:03.000")        # millisecond display: 49 ms past the edge is a real overshoot

@@ -204,7 +204,7 @@ class CLIProvider(Provider):
             res = self._invoke(system, messages, schema)
             lat = int((time.time() - t0) * 1000)
             limited = res.status == "error" and is_rate_limit(res.error)
-            attempts.append({"attempt_id": aid, "status": "rate_limited" if limited else res.status, "error": res.error,
+            attempts.append({"attempt_id": aid, "status": res.status, "rate_limited": limited, "error": res.error,   # same status as the usage ledger
                              "latency_ms": lat, "gate_wait_s": round(waited, 1)})
             if self.sink:
                 self.sink.record_attempt(case_id=case_id, role=role, provider=self.name, model=self.model, status=res.status,
@@ -232,7 +232,7 @@ class CLIProvider(Provider):
             i += 1
         res.attempts, res.prompt_sha256, res.schema_sha256 = attempts, psha, ssha
         if res.status in ("error", "timeout"):   # a schema_error is returned (caller fails closed); only transport failures raise
-            raise ProviderUnavailable(f"{role}: {attempts[-1]['status']} {res.error}")
+            raise ProviderUnavailable(f"{role}: {'rate_limited' if attempts[-1].get('rate_limited') else attempts[-1]['status']} {res.error}")
         if res.status == "ok" and k:
             self.cache.put(k, {"data": res.data, "usage": res.usage, "resolved_model": res.resolved_model})
         return res
@@ -370,7 +370,7 @@ class CodexCLIProvider(CLIProvider):
             p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout_s, cwd=self._workdir)
         except subprocess.TimeoutExpired:
             return LLMResult(None, "timeout", {}, False, error="timeout")
-        final, usage, err, violations, mcp_listings = None, {}, None, [], 0
+        final, usage, err, violations, mcp_listings, failed, completed = None, {}, None, [], 0, False, False
         for line in p.stdout.splitlines():
             try:
                 ev = json.loads(line)
@@ -378,10 +378,12 @@ class CodexCLIProvider(CLIProvider):
                 continue
             t, it = ev.get("type"), ev.get("item") or {}
             if t == "turn.failed":
+                failed = True
                 err = str((ev.get("error") or {}).get("message"))[:500]
             elif t == "error" and err is None:
                 err = str(ev.get("message"))[:500]
             elif t == "turn.completed":
+                completed = True
                 u = ev.get("usage") or {}
                 usage = {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"),
                          "cache_read_input_tokens": u.get("cached_input_tokens"),
@@ -401,6 +403,9 @@ class CodexCLIProvider(CLIProvider):
         resolved = self.model
         if violations:   # never accept a turn in which the agent used tools: it may have seen data outside the evidence boundary
             return LLMResult(None, "error", usage, False, raw=",".join(violations), error=f"tool_use_violation: {violations[:5]}",
+                             resolved_model=resolved)
+        if failed or (p.returncode != 0 and not completed):   # an explicit failed turn wins over any message that came before it
+            return LLMResult(None, "error", usage, False, raw=p.stdout[-1500:], error=err or (p.stderr or "codex turn did not complete")[-300:],
                              resolved_model=resolved)
         if err is not None and final is None:
             return LLMResult(None, "error", usage, False, raw=p.stdout[-1500:], error=err, resolved_model=resolved)
@@ -544,7 +549,7 @@ class CopilotCLIProvider(CLIProvider):
             p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout_s, cwd=self._workdir)
         except subprocess.TimeoutExpired:
             return LLMResult(None, "timeout", {}, False, error="timeout")
-        final, resolved, err, violations = "", None, None, []
+        final, resolved, err, violations, failed = "", None, None, [], False
         for line in p.stdout.splitlines():
             try:
                 ev = json.loads(line)
@@ -558,6 +563,7 @@ class CopilotCLIProvider(CLIProvider):
                     violations.extend(str(r.get("name")) for r in reqs)
                 final += data.get("content") or ""
             elif ev.get("type") in {"error", "turn.failed", "session.error"} and err is None:
+                failed = True
                 data = ev.get("data") or {}
                 err = str(data.get("message") or data.get("error") or ev.get("message") or ev.get("error"))[:500]
         usage = {}
@@ -576,7 +582,7 @@ class CopilotCLIProvider(CLIProvider):
         if violations:
             return LLMResult(None, "error", usage, False, raw=",".join(violations),
                              error=f"tool_use_violation: {violations[:5]}", resolved_model=resolved or self.model)
-        if p.returncode != 0 and not final.strip():
+        if (p.returncode != 0 or failed) and (failed or not final.strip()):
             return LLMResult(None, "error", usage, False, raw=p.stdout[-1500:],
                              error=(err or p.stderr or "copilot command failed")[-500:], resolved_model=resolved or self.model)
         txt = final.strip()

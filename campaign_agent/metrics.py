@@ -5,6 +5,7 @@ All arithmetic is exact (Fraction). Rounding happens only in `round2` at present
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
@@ -13,6 +14,8 @@ from typing import Any, Optional
 
 from campaign_agent.evidence import CaseEvidence
 
+# a record that says it is a dashboard placeholder, replaced or not approved is never selected (the evaluator reads raw rows the same way)
+RETIRED_DEFINITION = re.compile(r"dashboard placeholder|superseded by|not (?:approved|valid) for (?:the )?current", re.I)
 STATUS_RANK = {"confirmed": 0, "projected": 1, "partial_window": 2, "pending": 3, "unavailable": 4}
 MATURITY_TO_STATUS = {"final": "confirmed", "partial_window": "partial_window", "provisional": "pending",
                       "incomplete_cohort": "partial_window"}
@@ -65,7 +68,7 @@ class Assessment:
 def select_report(series: list[dict], assessments: dict[str, Assessment]) -> Optional[dict]:
     """Latest visible report of one series, honouring explicit authority assessments."""
     usable = [r for r in series if assessments.get(r["report_id"], Assessment(r["report_id"])).authority
-              not in ("superseded", "not_authoritative")]
+              not in ("superseded", "not_authoritative") and not RETIRED_DEFINITION.search(r.get("measurement_definition") or "")]
     controlling = [r for r in usable if assessments.get(r["report_id"], Assessment("")).authority == "controlling"]
     pool = controlling or usable
     return max(pool, key=lambda r: (r["reported_on"], r["report_id"])) if pool else None
@@ -156,7 +159,7 @@ def pair_metrics(ev: CaseEvidence, ad_id: str, scope_id: str, *, assessments: di
         b = assessments.get(s["report_id"]) if s else None
         if ss == "confirmed":
             spans.append((s["numerator"], s["numerator"], s["denominator"], s["window_days"]))
-        elif (s is not None and s["numerator"] is None and s["denominator"] and b
+        elif (s is not None and s["numerator"] is None and s["denominator"] and s.get("settles_on") and b
               and b.known_numerator is not None and b.max_additional is not None):
             spans.append((b.known_numerator, b.known_numerator + b.max_additional, s["denominator"], s["window_days"]))
             bounded = True

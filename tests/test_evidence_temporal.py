@@ -82,7 +82,7 @@ def test_explicit_report_authority(tmp_path):
     t = synth.base_tables()
     t["outcome_reports"].append(synth.outcome("outcome-report_96", "delivery_1", 25, on="2026-05-06", definition="Dashboard placeholder"))
     ev = _ev(tmp_path, t)
-    assert pair_metrics(ev, "ad_1", "scope_1").outcomes == 25
+    assert pair_metrics(ev, "ad_1", "scope_1").outcomes == 10    # a record that calls itself a dashboard placeholder is never selected (as the evaluator reads raw rows)
     a = {"outcome-report_96": Assessment("outcome-report_96", authority="not_authoritative")}
     assert pair_metrics(ev, "ad_1", "scope_1", assessments=a).outcomes == 10
 

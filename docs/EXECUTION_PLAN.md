@@ -13,7 +13,7 @@ Nothing here is a billing figure: Claude cost is the CLI's list-price equivalent
 | iteration 4 (run-20261223T141758Z-bdf8a3e9) | 30 | 4.0 | 0.80 | 52,462 | 5,776 | — | — |
 | sample set (run-20261223T132409Z-cf42405f) | 37 | 3.0 | — | — | — | 27 s / 102 s | 392 cases/h (35-case segment) |
 
-\* includes cache reads; most input is cached prompt prefix. No call failed or was retried in these runs.
+\* includes cache reads; most input is cached prompt prefix. The ledgers of iterations 1, 3 and 4 hold only `ok` attempts; the sample run (`cf42405f`) holds 101 ok and 11 error attempts, so retries do occur and are not zero in every run.
 
 Per role (iteration 3, 30 cases): interpret 42 calls (p50 11 s), media 25 (7 s), repair 23 (10 s), synthesize 30 (9 s).
 Provider-reported cost: $3.41 for 30 cases (about $0.11 per case, list-price equivalent).
@@ -40,7 +40,7 @@ The independent judge, not production, is the bottleneck and the larger quota ri
 
 ## 4. Strategy
 
-1. **Judge a sample, not everything.** Run the deterministic evaluator on all 500. Judge a stratified sample of about 120 cases (every stratum in `pilot/pilot_cases.json`) plus every case with a deterministic warning or failure. Report the sampling explicitly: judged cases are verified-correct; the rest are deterministically checked only.
+1. **Judge a sample, not everything.** Run the deterministic evaluator on all 500. Judge a stratified sample of about 120 cases (every stratum in `pilot/pilot_cases.json`) plus every case with a deterministic warning or failure. Report the sampling explicitly: a judged case is verified-correct only if its deterministic checks have no failure, every warning is reviewed and no mandatory judge domain fails (`docs/ACCEPTANCE.md`); the rest are deterministically checked only.
 2. **Produce in quota windows.** `--limit N` runs at most N pending cases and stops. `--resume <run_id>` continues the same run; finished checkpoints are never redone. Suggested window: `--limit 150`, then evaluate that window with `--progress` before the next.
 3. **Failure handling is built in.** Transport failures are retried within bounds and never checkpointed. A rate limit raises a global cooldown (up to 1 h total wait per call), then the run stops cleanly and can be resumed. A provider outage opens a circuit breaker so no new cases start.
 4. **One identity per run.** A resume is refused if provider, model, code fingerprint, prompts or request file changed. `--allow-identity-change` records mixed provenance and should not be used for the benchmark. The manifest records Python and package versions.

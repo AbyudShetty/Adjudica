@@ -227,12 +227,12 @@ def relaxation_effects(model: CompiledModel, plan: Plan) -> dict[str, bool]:
     A limit is held twice in the model (a row and the variable bound derived from it); both are lifted together."""
     key = lambda p: sorted((a["ad_id"], a["scope_id"], str(a["amount"])) for a in p.allocations)
     base, out = key(plan), {}
-    big = lambda x: x + max(Fraction(1000), 10 * abs(x))
+    reach = max(Fraction(1000), 10 * model.budget + sum((c.ub_usd or Fraction(0) for c in model.candidates), Fraction(0)))
+    big = lambda x: x + reach   # large enough to admit any block the model could buy
     covered = set()
-    for rid in plan.binding:
-        row = next((r for r in model.rows if r.row_id == rid and r.op == "<="), None)
-        if row is None:
-            continue
+    # every spend limit is tried, binding or not: a slack cap can still be what keeps an indivisible block out of the plan
+    for row in [r for r in model.rows if r.op == "<=" and not r.row_id.startswith(("hold:", "block:", "excl:", "overlap:", "rate:"))]:
+        rid = row.row_id
         rows = [dataclasses.replace(r, rhs=big(r.rhs)) if r is row else r for r in model.rows]
         own_bound = rid.startswith(("adlimit:", "ub:"))   # only an ad limit is held twice; a scope cap or budget of equal value is a different limit
         cands = [dataclasses.replace(c, ub_usd=big(c.ub_usd)) if own_bound and c.var_id in row.coeffs and c.ub_usd == row.rhs else c for c in model.candidates]
