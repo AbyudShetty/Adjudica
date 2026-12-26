@@ -81,7 +81,7 @@ positive observations and cannot establish absence across an unobserved window. 
 image metadata and non-visual segment counters as insufficient to verify visual content.
 An available count or rate can be confirmed with null settles_on. Use reported_on and
 the recorded status and measurement definitions, and distinguish a missing value from zero.
-A pair with no ad-limit row has no ad-level cap: the eligible scope cap alone bounds its spend (the documented worked answers fund such pairs, and the sample database has no ad-limit rows at all). Displayed values are rounded half-even to two decimals by the documented convention (4.025 is shown as 4.02, 5.125 as 5.12); that is not a numeric error. A pending cohort may carry stated bounds (a known count plus at most N more with a fixed denominator); a worst case that meets the limit clears the gate while the report stays pending. The structured case metric reports a null secondary numerator and denominator while
+A pair with no ad-limit row has no ad-level cap: the eligible scope cap alone bounds its spend (the documented worked answers fund such pairs, and the sample database has no ad-limit rows at all). Attached images are decoded and re-encoded for review, so an attachment's own sha256 never equals a media observation's asset hash; match them by the attachment's asset path and asset_sha256 (the original file's hash), and treat agreement on those as a match, not a provenance defect. Displayed values are rounded half-even to two decimals by the documented convention (4.025 is shown as 4.02, 5.125 as 5.12); that is not a numeric error. A pending cohort may carry stated bounds (a known count plus at most N more with a fixed denominator); a worst case that meets the limit clears the gate while the report stays pending. The structured case metric reports a null secondary numerator and denominator while
 pending, even when the underlying pending report lists a reviewed cohort size. Evaluate
 the report and output against their distinct roles. Ordinary divisible cost-per-outcome
 rollout uses utilization-first under the accepted policy unless the request instructs
@@ -135,6 +135,7 @@ def media_attachments(dataset, evidence):
                 gaps.append(f"{ad_id} asset not available: {asset}")
                 continue
             belongs = [d["delivery_id"] for d in deliveries.values() if d["ad_id"] == ad_id]
+            original = sha256(path.read_bytes()).hexdigest()   # attachments are re-encoded, so only this hash names the source file
             if path.suffix.lower() in {".jpeg", ".jpg", ".png"}:
                 im = cv2.imread(str(path))
                 if im is None:
@@ -142,7 +143,7 @@ def media_attachments(dataset, evidence):
                 else:
                     attach_cv(attached, im, f"image:{ad_id}:{index}", {
                         "ad_id": ad_id, "asset": asset, "delivery_ids": belongs,
-                        "kind": "carousel_item", "carousel_index": index,
+                        "kind": "carousel_item", "carousel_index": index, "asset_sha256": original,
                     })
                 continue
             if path.suffix.lower() != ".mp4":
@@ -168,7 +169,7 @@ def media_attachments(dataset, evidence):
                             attach_cv(attached, im, f"frame:{source}:{actual}", {
                                 "ad_id": ad_id, "asset": asset, "delivery_id": delivery,
                                 "kind": "sparse_served_frame", "segment_id": source, "observed_ms": actual,
-                                "window_start_ms": lo, "window_end_ms": hi,
+                                "window_start_ms": lo, "window_end_ms": hi, "asset_sha256": original,
                             })
             finally:
                 cap.release()

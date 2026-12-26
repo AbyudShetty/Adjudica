@@ -359,6 +359,26 @@ def test_trace_tampering_hash_and_order(tmp_path, example, schemas):
     assert "sequence" in " ".join(run()) and "authenticate" in " ".join(run())
 
 
+def test_checkpoint_provenance_must_match_manifest(tmp_path, example, schemas):
+    output = sample_row()
+    (tmp_path / "cases").mkdir()
+    result = {"case_id": "case_01", "status": "ok", "output_row": output,
+              "spec": {"case_id": "case_01", "spec_version": "decision-spec/1"},
+              "evidence_fingerprint": "a" * 64, "unresolved": [], "plan": {}, "validation": [],
+              "provenance": {"code_sha256": "b" * 64, "policy_version": POLICY, "models": ["m-1"]}}
+    (tmp_path / "cases/case_01.json").write_text(json.dumps(result), encoding="utf8")
+    base = {"run_id": RUN, "policy_version": POLICY, "spec_version": "decision-spec/1"}
+
+    def problems(identity):
+        manifest = dict(base, model_config={"identity": identity})
+        return " ".join(case_artifacts(tmp_path, tmp_path, example.request, output, manifest, schemas)[4])
+
+    assert "different code" not in problems({"code_sha256": "b" * 64, "model": "m-1"})
+    assert "different code" in problems({"code_sha256": "c" * 64})
+    assert "model differs" in problems({"model": "m-2"})
+    assert "different code" not in problems({})   # older manifests carry no identity: nothing to compare
+
+
 def test_experiment_request_cue_ignores_completed_tests_and_test_drives():
     from evaluator.semantics import EXPERIMENT
     for text in ("Review the A/B report for retained orders.", "Explain the completed test.", "Count one attended test drive.",

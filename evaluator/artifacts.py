@@ -159,6 +159,14 @@ def case_artifacts(run_dir, trace_dir, request, row, manifest, schemas):
                 problems.append("checkpoint body hash mismatch")
             if digest(result.get("output_row")) != result.get("output_row_sha256"):
                 problems.append("checkpoint output hash mismatch")
+        ident = (manifest.get("model_config") or {}).get("identity") or {}
+        prov = result.get("provenance") or {}
+        if ident.get("code_sha256") and prov.get("code_sha256") != ident["code_sha256"]:
+            problems.append("checkpoint was produced by different code than the run manifest records")
+        if prov.get("policy_version") not in (None, manifest.get("policy_version")):
+            problems.append("checkpoint policy version differs from the run manifest")
+        if ident.get("model") and prov.get("models") and set(prov["models"]) != {ident["model"]}:
+            problems.append("checkpoint model differs from the run manifest")
         for field, expected_type in (("output_row", dict), ("plan", dict), ("validation", list), ("unresolved", list)):
             if not isinstance(result.get(field), expected_type):
                 problems.append(f"case result {field} is missing or malformed")

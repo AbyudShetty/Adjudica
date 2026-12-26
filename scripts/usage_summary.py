@@ -48,6 +48,9 @@ def main():
     print(f"per case: calls {len(rows) / n:.1f}, input tokens {tot_in / n:,.0f}, output tokens {tot_out / n:,.0f}, "
           f"repair calls {repairs / n:.2f}, retried-or-failed attempts {retried / n:.2f}")
     print("provider-reported cost: " + (f"${sum(cost):.2f} over {len(cost)} attempts" if cost else "not reported"))
+    unknown = sum(1 for r in rows if r["status"] != "ok" and r["input_tokens"] is None and r["output_tokens"] is None)
+    if unknown:   # a killed/timed-out call reports no usage, so every token and cost total above is a lower bound
+        print(f"WARNING: {unknown} non-ok attempts report no usage; token and cost totals are a LOWER BOUND.")
     busy = sum((r["latency_ms"] or 0) for r in rows) / 1000
     print(f"model time per case {busy / n:.0f}s (sum of call latencies; wall clock is lower with concurrency)")
     k = a.project

@@ -125,8 +125,27 @@ Verdict again: not ready. Seven decision-affecting findings, all reproduced by h
 
 **Threat model (stated plainly).** The guards in `validate_spec` and the lowering are keyword and number checks over a model-written spec. They are designed to stop accidental model errors, such as a discarded pending report, a missing cap or a mis-scoped override. Two review rounds showed that a spec written to satisfy the keywords without the substance can still get through; closing every such path with text heuristics is not realistic. Release claims must therefore be limited to behaviour observed on real model output, and the independent evaluator plus the Codex judge remain the backstop. A scan of 213 saved real specs after each round found only the known case_189 defect, which is the evidence for that boundary.
 
+## Final-revision validation (2026-12-26, code `25f52a8` plus evaluator and usage-script fixes)
+
+Measured on Claude `claude-sonnet-5-5`, 3 workers; every attempt `ok`, none retried or failed.
+
+| Run | Cases | Allocations | Deterministic verdict | Calls/case | Input tok/case | Output tok/case | Repairs/case |
+|---|---|---|---|---|---|---|---|
+| 30-case set (`pilot/iteration1.json`, run `1b56b5ce`) | 30 | no allocation errors found by the judge | 16 PASS, 12 PASS_WITH_WARNINGS, 2 FAIL | 3.9 | 49.4k | 5.0k | 0.73 |
+| 37 samples (run `b1a8aa7c`) | 37 | 37/37 match the worked answers | 31 PASS, 6 PASS_WITH_WARNINGS, 0 FAIL | 2.6 | 50.4k | 3.4k | 0.27 |
+
+- The two deterministic FAILs (cases 86, 126) are the known `decision.optimality` "delivered footage governs approval" check, which only the judge can assess. They are not new defects. Every deterministic warning is `receipts.additional_statistics` ("needs semantic review").
+- The reported cost differs oddly between the runs ($3.67 over 117 attempts, $5.48 over 97), so no dollar projection is quoted until that is explained. The token projection (about 25M input tokens for 500 cases, 1.2-1.7 h at 3 workers) is a per-case mean, not a measurement.
+- Codex judge (`gpt-6.2-sol`) on the 30-case set: 1 PASS, 29 FAIL, 60 failed domain checks. Triage:
+  - **Evaluator defect (fixed):** cases 93 and 101 "submitted hashes disagree with the attachments". The agent's recorded hashes match the dataset files on all 23 assets; the judge's attachments are re-encoded JPEGs. Attachments now carry `asset_sha256` (the original file's hash) and the policy says to match on it. Re-judged: the complaint is gone.
+  - **Agent wording defect (fixed, generalized):** in 6 of 30 cases the rationale called one lever "the only change". The sensitivity map covers only lifting one limit at a time. `prompts/synthesize.md` now requires "raising X alone would change the plan" and bans "only change" phrasing. Re-run on 8 cases (`pilot/iteration14.json`): allocations, unallocated budget and metrics are identical to before; the phrasing is gone; the constraint-fidelity findings for 386, 434, 559 and 597 are gone; 75 and 189 now pass the judge.
+  - **Judge disagreement or completeness (not changed):** case 161 "randomization not established" contradicts the `ab_tests` export, which states eligibility was established before randomization. The stock-contingency findings (158, 364) ask for a caveat on data the packet does not contain. The rest are completeness points: unstated three-day windows, missing alternative comparisons, test pricing the request does not supply.
+  - **Still open:** case 457 labels each of two receipt reports as controlling for pooled totals; case 409 may misread a handoff note; the remaining `comparison_validity` and `test_and_deliverables` findings on iteration 14 (273, 386, 434, 559, 642) are completeness.
+- The judge found no allocation error in any of the 30 cases. That is a judge opinion, not an independent proof; the independent SQLite spot checks by Codex remain the allocation evidence.
+- `evaluator/artifacts.py` now fails a checkpoint whose code hash, policy version or model differs from the manifest (F03). `scripts/usage_summary.py` warns when totals are a lower bound because killed calls report no usage (F05).
+
 ## Not yet verified
 - Iteration 10 judge completed on 2026-12-26 (quota returned): 546 PASS; 575 non-pass findings are wording about the deck credit (tracked); 505 objected that Florida has no ad-limit row, which contradicts the worked answers (53 funded pairs in the 37 samples have no ad-limit row), so it is a judge limitation and the judge policy now states the convention.
 - Judge now covers iterations 1-7 and 9 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.
 - Independent Codex release review (`docs/RELEASE_REVIEW_HANDOFF.md`): not started.
-- A coherent release-candidate run on frozen code: not started.
+- A coherent release-candidate run on frozen code: done for the 30-case set and 37 samples (above); the judge covered the 30-case set only, and the prose change after that run was re-run on 8 cases, not on all 30.
