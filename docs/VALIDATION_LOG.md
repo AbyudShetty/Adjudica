@@ -74,8 +74,11 @@ Allocations were identical across independent runs on 28 of 30 cases (iteration 
 - case_257 (both iteration 9 and 10): ad_63 excluded from one carousel image; the judge calls this too categorical and the hold itself supported. Classified as sparse-frame limitation; the plan is a hold either way. Open for the release review.
 - Dedup rule labelled non-material (491, 520), pooled-report wording (355, 479, 575): completeness/attribution wording, tracked.
 
+## Status on 2026-12-26
+Open before freeze: Codex independent release review (`docs/RELEASE_REVIEW_HANDOFF.md`; it must be run by a Codex session, not by this agent), then a coherent re-run of the 30-case set and 37 samples on the final code. No full benchmark has been run.
+
 ## Not yet verified
-- Codex usage window ran out again during iteration 10: cases 505, 546 and 575 unjudged.
+- Iteration 10 judge completed on 2026-12-26 (quota returned): 546 PASS; 575 non-pass findings are wording about the deck credit (tracked); 505 objected that Florida has no ad-limit row, which contradicts the worked answers (53 funded pairs in the 37 samples have no ad-limit row), so it is a judge limitation and the judge policy now states the convention.
 - Judge now covers iterations 1-7 and 9 (iteration 4 completed after the window reset; 5: 22 non-pass findings over 8 cases; 6: 28 over 12), all in the known classes (completeness, categorical-prohibition wording, missing frames) except case_642, fixed above. Iterations 8 and 9 are deterministic only.
 - Independent Codex release review (`docs/RELEASE_REVIEW_HANDOFF.md`): not started.
 - A coherent release-candidate run on frozen code: not started.
